@@ -1769,10 +1769,6 @@ function getHoursForMachineInDates(machineNo, dates) {
     (Number(j.iscomplete) === 0 || Number(j.iscomplete) === 4)
   );
   if (machineNo === machines[0]?.seqno && dates.length > 0) {
-    const allForMachine = schedule.filter(j => Number(j.machineno) === mNo);
-    const inDates = allForMachine.filter(j => dateSet.has(parseDate(j.startdate)));
-    const total = matched.reduce((s, j) => s + remainingHours(j), 0);
-    console.log(`[debug] machine ${mNo} | dateSet: ${[...dateSet].join(', ')} | all: ${allForMachine.length} | in range: ${inDates.length} | planned+partial: ${matched.length} | adj hrs: ${total.toFixed(2)}`);
   }
   return matched.reduce((sum, j) => sum + remainingHours(j), 0);
 }
@@ -4307,6 +4303,39 @@ async function loadUnitProductsData() {
   }
 }
 
+// Build the "Sales orders driving required" breakdown HTML for one week's reqLines.
+// Kept as a separate function to avoid nested template-literal escaping issues.
+function buildReqLinesHtml(reqLines) {
+  if (!reqLines || !reqLines.length) return '';
+  function esc(s) { return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  const rows = reqLines.map(function(item) {
+    try {
+      const sl = item.sl, units = item.units, effectiveDue = item.effectiveDue, isOverdue = item.isOverdue;
+      const schedJobs = schedule.filter(function(j) { return Number(j.line_seqno) === Number(sl.solineid); });
+      const activeJob = schedJobs.find(function(j) { return Number(j.iscomplete) === 0 || Number(j.iscomplete) === 4; });
+      const jobIcon = schedJobs.length === 0
+        ? '<span title="No schedule job" style="color:var(--amber)">&#x26A0;</span>'
+        : activeJob
+          ? '<span title="Active schedule job" style="color:var(--green)">&#x2713;</span>'
+          : '<span title="Job complete/supplied, qty still outstanding" style="color:var(--faint)">&#x2717;</span>';
+      const dueCol   = isOverdue ? 'var(--red)' : 'var(--faint)';
+      const dueLabel = isOverdue ? (fmtShort(sl.duedate) + '&uarr;') : fmtShort(effectiveDue);
+      const descText = sl.description || sl.stockcode || '';
+      return '<div style="display:flex;align-items:baseline;gap:5px;font-size:10px;padding:2px 0;border-bottom:1px solid rgba(128,128,128,0.08);">'
+        + '<span style="flex-shrink:0;">' + jobIcon + '</span>'
+        + '<span style="font-family:var(--mono);color:var(--muted);flex-shrink:0;min-width:48px;">#' + esc(sl.hdr_seqno) + '</span>'
+        + '<span style="font-family:var(--mono);color:' + dueCol + ';flex-shrink:0;min-width:56px;">' + dueLabel + '</span>'
+        + '<span style="color:var(--faint);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(descText) + '">' + esc(descText) + '</span>'
+        + '<span style="font-family:var(--mono);font-weight:600;color:var(--fg);flex-shrink:0;">' + Math.round(units) + '</span>'
+        + '</div>';
+    } catch(e) { return ''; }
+  }).join('');
+  return '<div style="margin-top:6px;border-top:1px solid var(--border);padding-top:5px;">'
+    + '<div style="font-size:9px;color:var(--faint);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:3px;">Sales orders (' + reqLines.length + ')</div>'
+    + rows
+    + '</div>';
+}
+
 async function renderUnitProducts(silent) {
   const container = document.getElementById('up-product-sections');
   if (!container) return;
@@ -4359,8 +4388,10 @@ async function renderUnitProducts(silent) {
         wk.workDays.forEach(d => { unitsByDay[d] = 0; });
         // Query sales lines directly — bypasses schedule jobs so requirements
         // appear even when no job exists or job is already complete.
-        // Unit products: always use raw duedate for week placement — never pull
-        // overdue items into the current week via effectiveJobDate.
+        // Overdue orders (duedate before this week's start) are clamped into
+        // week 0 so they're not silently dropped. Future weeks use a strict
+        // range so clamped items don't double-count.
+        const reqLines = []; // collect contributing lines for breakdown display
         salesLines.filter(sl => {
           if (Number(sl.branchno) !== bn) return false;
           if (!codes.includes((sl.linked_stockcode||'').trim())) return false;
@@ -4371,13 +4402,22 @@ async function renderUnitProducts(silent) {
           if (!effectiveDate) return;
           const wkStart = wk.workDays[0];
           const wkEnd   = wk.workDays[wk.workDays.length - 1];
-          if (effectiveDate < wkStart || effectiveDate > wkEnd) return;
-          const dStr = wk.workDays.includes(effectiveDate) ? effectiveDate : wk.workDays[0];
+          // For week 0: clamp overdue orders onto the first day of the week.
+          // For future weeks: strict range only — overdue already landed in W1.
+          const isOverdue = effectiveDate < currentWeekStart;
+          if (wk.offset === 0) {
+            if (effectiveDate > wkEnd) return; // beyond this week — skip
+          } else {
+            if (effectiveDate < wkStart || effectiveDate > wkEnd) return;
+          }
+          const dStr = (isOverdue || !wk.workDays.includes(effectiveDate)) ? wk.workDays[0] : effectiveDate;
           const lq = (parseFloat(sl.ord_quant)||0)-(parseFloat(sl.sup_quant)||0);
           const units = Math.max(0, lq);
           totalUnits += units;
           unitsByDay[dStr] += units;
+          reqLines.push({ sl, units, effectiveDue: effectiveDate, isOverdue });
         });
+        reqLines.sort((a, b) => (a.sl.duedate || '').localeCompare(b.sl.duedate || ''));
         const required = Math.round(totalUnits); // units are already whole, no ceil-conversion needed
         const forecast = getUnitForecastForWeek(bn, productName, wk.workDays);
 
@@ -4394,7 +4434,7 @@ async function renderUnitProducts(silent) {
           dailyTotals[d] = (dailyTotals[d] || 0) + qty;
           return { d, qty, isOverride, isPast, isToday, isFuture, dayReqShare, todayActualRecorded };
         });
-        return { ...wk, required, forecast, days };
+        return { ...wk, required, forecast, days, reqLines };
       });
 
       const totalReq = weekData.reduce((s,w) => s+w.required, 0);
@@ -4486,6 +4526,7 @@ async function renderUnitProducts(silent) {
                 const net    = wk.forecast - wk.required;
                 const balCol = bal >= 0 ? 'var(--green)' : 'var(--red)';
                 const netCol = net >= 0 ? 'var(--green)' : 'var(--red)';
+                const reqLinesHtml = buildReqLinesHtml(wk.reqLines);
                 return `<div style="flex:1;padding:8px 10px;border-right:1px solid var(--border);">
                   <div style="font-size:10px;color:var(--muted);font-weight:600;margin-bottom:4px;">${wk.label}</div>
                   <div style="display:grid;grid-template-columns:1fr auto;gap:2px 8px;font-size:11px;">
@@ -4494,6 +4535,7 @@ async function renderUnitProducts(silent) {
                     <span style="color:var(--faint);">Net</span><span style="font-family:var(--mono);font-weight:600;color:${netCol};text-align:right;">${net>=0?'+':''}${net}</span>
                     <span style="color:var(--faint);font-weight:600;">Balance</span><span style="font-family:var(--mono);font-size:12px;font-weight:700;color:${balCol};text-align:right;">${bal>=0?'+':''}${Math.round(bal)}</span>
                   </div>
+                  ${reqLinesHtml}
                 </div>`;
               }).join('')}
             </div>
