@@ -220,6 +220,11 @@
     display: flex;
     gap: 6px;
   }
+
+  .proj-chart { margin-top: 16px; }
+  .proj-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .proj-chart .proj-note { font-size: 12px; margin-top: 4px; color: var(--muted); }
+  .proj-chart .proj-note b { font-weight: 700; }
   .day-col {
     flex: 1;
     display: flex;
@@ -1237,6 +1242,124 @@ function selectItem(type, key) {
   requestAnimationFrame(() => renderContent());
 }
 
+// ══════════════════════════════════════════════
+// STOCK PROJECTION — projected stock holding by working day over the shown
+// window: start at current stock, then each day add forecast production and
+// subtract outstanding orders due that day. Uses the same job/sales-line
+// rules as the week requirement totals. Anything already due (today or
+// overdue) lands on today, or on the first working day if today is a weekend.
+// ══════════════════════════════════════════════
+function calcStockProjection(bn, isUnit, key, currentStock, windowDays) {
+  const today = todayLocal();
+  const todayIsWorkday = windowDays.includes(today);
+  const targets = [...(todayIsWorkday ? [today] : []), ...windowDays.filter(d => d > today)];
+  if (!targets.length) return [];
+  const lastDay = targets[targets.length - 1];
+  const bucketOf = d => targets.find(t => t >= (d < today ? today : d));
+
+  const req = Object.fromEntries(targets.map(t => [t, 0]));
+  if (isUnit) {
+    const codes = getUnitProductCodes(key);
+    salesLines.forEach(sl => {
+      if (Number(sl.branchno) !== bn) return;
+      if (!codes.includes((sl.linked_stockcode||'').trim())) return;
+      const lq = (parseFloat(sl.ord_quant)||0) - (parseFloat(sl.sup_quant)||0);
+      if (lq <= 0 || !sl.duedate || sl.duedate > lastDay) return;
+      const b = bucketOf(sl.duedate);
+      if (b) req[b] += lq;
+    });
+  } else {
+    const mat = (settings.branchMaterial || {})[bn] || {};
+    const blockM3 = parseFloat(mat.blockM3) || 0;
+    const wasteFac = 1 - ((parseFloat(mat.wastePct)||0)/100);
+    if (blockM3 > 0 && wasteFac > 0) {
+      schedule.forEach(j => {
+        if (Number(j.iscomplete) !== 0 && Number(j.iscomplete) !== 4) return;
+        if (!j.startdate || j.startdate > lastDay) return;
+        const m = _mMap[Number(j.machineno)];
+        if (!m || Number(m.branchno) !== bn) return;
+        const sl = _slMap[Number(j.line_seqno)]; if (!sl) return;
+        const st = _stMap[sl.stockcode];
+        if (!st || (st.x_grade||'').trim() !== key || !parseFloat(st.x_cubic)) return;
+        const outstanding = Number(j.iscomplete) === 4
+          ? Math.max(0, (parseFloat(sl.ord_quant)||0) - (parseFloat(j.completeqty)||0))
+          : Math.max(0, (parseFloat(sl.ord_quant)||0) - (parseFloat(sl.sup_quant)||0));
+        const b = bucketOf(j.startdate);
+        if (b) req[b] += parseFloat(st.x_cubic) * outstanding / (blockM3 * wasteFac);
+      });
+    }
+  }
+
+  // Today's production is already in current stock if it was entered, and
+  // isn't forecast otherwise (same as the week forecast totals), so only
+  // future days add production.
+  const points = [{ date: null, label: 'Now', value: Math.round(currentStock) }];
+  let running = currentStock;
+  targets.forEach(d => {
+    if (d > today) {
+      const actual = isUnit ? getUnitActualProduction(bn, key, d) : getActualProduction(bn, key, d);
+      running += actual !== null ? actual.qty : (isUnit ? getUnitTemplateQty(bn, key, d) : getTemplateQty(bn, key, d));
+    }
+    running -= req[d];
+    const label = d === today ? 'Today' : DOW_LABELS[(new Date(d+'T00:00:00').getDay()+6)%7];
+    points.push({ date: d, label, value: Math.round(running) });
+  });
+  return points;
+}
+
+function renderProjectionChart(points) {
+  if (points.length < 2) return '';
+  const W = 340, H = 150, padL = 34, padR = 10, padT = 12, padB = 22;
+  const vals = points.map(p => p.value);
+  let yMax = Math.max(0, ...vals), yMin = Math.min(0, ...vals);
+  if (yMax === yMin) yMax = yMin + 1;
+  const span = yMax - yMin;
+  yMax += span * 0.08; if (yMin < 0) yMin -= span * 0.08;
+  const x = i => padL + i * (W - padL - padR) / (points.length - 1);
+  const y = v => padT + (yMax - v) * (H - padT - padB) / (yMax - yMin);
+  const colour = v => v < 0 ? 'var(--red)' : 'var(--green)';
+
+  // Line segments, split where they cross zero so each part gets its own colour
+  let segs = '';
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i].value, b = points[i+1].value;
+    const x1 = x(i), x2 = x(i+1);
+    if ((a < 0) === (b < 0)) {
+      segs += `<line x1="${x1}" y1="${y(a)}" x2="${x2}" y2="${y(b)}" style="stroke:${colour(a)}"/>`;
+    } else {
+      const xc = x1 + (x2 - x1) * (a / (a - b));
+      segs += `<line x1="${x1}" y1="${y(a)}" x2="${xc}" y2="${y(0)}" style="stroke:${colour(a)}"/>`;
+      segs += `<line x1="${xc}" y1="${y(0)}" x2="${x2}" y2="${y(b)}" style="stroke:${colour(b)}"/>`;
+    }
+  }
+  const dots = points.map((p, i) =>
+    `<circle cx="${x(i)}" cy="${y(p.value)}" r="2.6" style="fill:${colour(p.value)}"/>`).join('');
+  const xLabels = points.map((p, i) =>
+    `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${p.label}</text>`).join('');
+  const yTicks = [...new Set([Math.max(...vals, 0), 0, Math.min(...vals, 0)])];
+  const yLabels = yTicks.map(v =>
+    `<text x="${padL - 6}" y="${y(v) + 3}" text-anchor="end">${v}</text>`).join('');
+
+  const firstNeg = points.find(p => p.value < 0);
+  const lowest = points.reduce((lo, p) => p.value < lo.value ? p : lo, points[0]);
+  const dayName = p => p.date ? `${p.label === 'Today' ? 'today' : p.label} ${fmtShort(new Date(p.date+'T00:00:00'))}` : 'now';
+  const note = firstNeg
+    ? `<span style="color:var(--red)">Short from <b>${dayName(firstNeg)}</b> · lowest ${lowest.value} (${dayName(lowest)})</span>`
+    : `Stays above 0 through ${dayName(points[points.length-1])} · lowest ${lowest.value}`;
+
+  return `
+    <div class="proj-chart">
+      <div class="week-block-title"><span>Projected stock</span></div>
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Projected stock holding by day">
+        <g style="font-family:var(--mono);font-size:9px;fill:var(--faint)">${yLabels}${xLabels}</g>
+        <line x1="${padL}" y1="${y(0)}" x2="${W - padR}" y2="${y(0)}" style="stroke:var(--border2);stroke-dasharray:3 3"/>
+        <g style="stroke-width:2;stroke-linecap:round">${segs}</g>
+        ${dots}
+      </svg>
+      <div class="proj-note">${note}</div>
+    </div>`;
+}
+
 function renderContent() {
   const el = document.getElementById('content');
   const bn = settings.branchNo;
@@ -1353,6 +1476,7 @@ function renderContent() {
   }).join('');
 
   const stockCol = currentStock <= 0 ? 'var(--red)' : 'var(--text)';
+  const projection = calcStockProjection(bn, isUnit, key, currentStock, weeks2.flatMap(w => w.days));
 
   el.innerHTML = `
     <div class="stock-card">
@@ -1366,6 +1490,7 @@ function renderContent() {
         <div class="qty-btn" onclick="openModal('opening')"><i class="ti ti-clipboard-list"></i> Stocktake</div>
         <div class="qty-btn primary" onclick="openModal('production')"><i class="ti ti-plus"></i> Add production</div>
       </div>
+      ${renderProjectionChart(projection)}
       ${weekBlocks}
     </div>`;
 }
