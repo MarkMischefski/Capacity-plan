@@ -322,6 +322,20 @@
     font-size: 15px;
     font-family: var(--sans);
   }
+  .link-btn { color: var(--accent); font-weight: 600; cursor: pointer; }
+  .item-picker { display: flex; flex-wrap: wrap; gap: 8px; }
+  .item-chip {
+    display: flex; align-items: center; gap: 6px;
+    padding: 8px 12px;
+    border-radius: 18px;
+    border: 1px solid var(--border2);
+    background: var(--card);
+    color: var(--muted);
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .item-chip i { font-size: 15px; }
+  .item-chip.on { border-color: var(--accent); background: rgba(249,115,22,0.12); color: var(--text); }
   .modal-actions { display: flex; gap: 10px; margin-top: 18px; }
   .btn {
     flex: 1;
@@ -486,6 +500,16 @@
   <div id="page-settings" class="page-wrap" style="display:none;">
     <div class="content">
       <div class="form-row">
+        <div class="form-label" style="display:flex;justify-content:space-between;align-items:center;">
+          <span>Products to show on this device</span>
+          <span style="display:flex;gap:14px;">
+            <span class="link-btn" onclick="setAllItemsShown(true)">All</span>
+            <span class="link-btn" onclick="setAllItemsShown(false)">None</span>
+          </span>
+        </div>
+        <div class="item-picker" id="set-item-picker"></div>
+      </div>
+      <div class="form-row">
         <div class="form-label">Supabase URL</div>
         <input type="text" class="form-input" id="set-supa-url" placeholder="https://xxxx.supabase.co">
       </div>
@@ -558,6 +582,7 @@ let settings = {
   branchNames: {},
   excludedGrades: [],
   gradeNames: {},
+  hiddenItems: [],       // this device only: "grade:<code>" / "unit:<name>" the user chose not to show
 };
 
 function loadLocalSettings() {
@@ -569,7 +594,8 @@ function loadLocalSettings() {
 }
 function saveLocalSettings() {
   localStorage.setItem('mobile_block_stock_settings', JSON.stringify({
-    supaUrl: settings.supaUrl, supaKey: settings.supaKey, branchNo: settings.branchNo
+    supaUrl: settings.supaUrl, supaKey: settings.supaKey, branchNo: settings.branchNo,
+    hiddenItems: settings.hiddenItems || []
   }));
 }
 
@@ -1148,7 +1174,15 @@ function calcUnitStock(branchNo, productName) {
 // Shared helper: returns the unified list of visible grades + unit products
 // for a branch, applying the same "tracked stock OR current requirement"
 // visibility rule used everywhere. { type, key, label } per item.
+// The items this device shows: every relevant item except those switched off
+// in Settings. Stored as a hidden list so newly relevant products show by default.
+const itemId = i => `${i.type}:${i.key}`;
 function getVisibleItems(bn) {
+  const hidden = new Set(settings.hiddenItems || []);
+  return getRelevantItems(bn).filter(i => !hidden.has(itemId(i)));
+}
+
+function getRelevantItems(bn) {
   const allGradesRaw = orderedGrades([...new Set(stockItems.map(s => (s.x_grade||'').trim()).filter(Boolean))].sort());
   const excluded = new Set(settings.excludedGrades || []);
   const grades = allGradesRaw.filter(g => {
@@ -1206,6 +1240,47 @@ function renderSettingsPage() {
   document.getElementById('set-branch-names').innerHTML = names.length
     ? 'Branches: ' + names.map(([no, name]) => `${no} = ${name}`).join(', ')
     : '';
+  renderItemPicker();
+}
+
+function renderItemPicker() {
+  const el = document.getElementById('set-item-picker');
+  const items = getRelevantItems(settings.branchNo);
+  if (!items.length) {
+    el.innerHTML = `<div style="font-size:12px;color:var(--faint);">No products loaded yet</div>`;
+    return;
+  }
+  const hidden = new Set(settings.hiddenItems || []);
+  el.innerHTML = items.map((i, idx) => {
+    const on = !hidden.has(itemId(i));
+    return `<div class="item-chip ${on ? 'on' : ''}" onclick="toggleItemShown(${idx})">
+      <i class="ti ${on ? 'ti-square-check' : 'ti-square'}"></i>${esc(i.label)}</div>`;
+  }).join('');
+}
+
+function toggleItemShown(idx) {
+  const item = getRelevantItems(settings.branchNo)[idx];
+  if (!item) return;
+  const id = itemId(item);
+  const hidden = new Set(settings.hiddenItems || []);
+  hidden.has(id) ? hidden.delete(id) : hidden.add(id);
+  applyHiddenItems([...hidden]);
+}
+
+function setAllItemsShown(show) {
+  applyHiddenItems(show ? [] : getRelevantItems(settings.branchNo).map(itemId));
+}
+
+function applyHiddenItems(list) {
+  settings.hiddenItems = list;
+  saveLocalSettings();
+  renderItemPicker();
+  renderGradeTabs();   // refresh the Forecast tabs so it's right when the user goes back
+  renderContent();
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 async function saveDeviceSettings() {
