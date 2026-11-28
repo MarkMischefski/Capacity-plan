@@ -347,6 +347,12 @@
     font-family: var(--sans);
   }
   .link-btn { color: var(--accent); font-weight: 600; cursor: pointer; }
+  .settings-section { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 4px; }
+  .up-row { display: flex; gap: 6px; align-items: flex-start; margin-bottom: 8px; }
+  .up-fields { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .up-fields .form-input { padding: 9px 10px; font-size: 14px; }
+  .up-remove { flex: 0 0 auto; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border2); background: var(--card); color: var(--muted); cursor: pointer; }
+  @media (min-width: 900px) { .up-fields { flex-direction: row; } .up-fields .up-name { flex: 1; } .up-fields .up-codes { flex: 2; } }
   .item-picker { display: flex; flex-wrap: wrap; gap: 8px; }
   .item-chip {
     display: flex; align-items: center; gap: 6px;
@@ -585,6 +591,18 @@
           </span>
         </div>
         <div class="item-picker" id="set-item-picker"></div>
+      </div>
+      <div class="form-row settings-section">
+        <div class="form-label" style="display:flex;justify-content:space-between;align-items:center;">
+          <span>Unit products <span style="color:var(--faint);">(shared with all devices and branches)</span></span>
+          <span class="link-btn" onclick="addUnitProductRow()">+ Add</span>
+        </div>
+        <div style="font-size:11px;color:var(--faint);margin-bottom:8px;line-height:1.5;">
+          Products tracked by unit count (e.g. pods). Map each one to the order lines' LINKED_STOCKCODE values, comma separated.
+          Renaming a product disconnects stock already entered under its old name.
+        </div>
+        <div id="set-unit-products"></div>
+        <button class="btn secondary" style="width:100%;margin-top:4px;" id="save-unit-products-btn" onclick="saveUnitProducts()">Save unit products</button>
       </div>
       <div class="form-row">
         <div class="form-label">Supabase URL</div>
@@ -1327,6 +1345,78 @@ function renderSettingsPage() {
     ? 'Branches: ' + names.map(([no, name]) => `${no} = ${name}`).join(', ')
     : '';
   renderItemPicker();
+  renderUnitProductEditor(settings.unitProducts || []);
+}
+
+// ── Unit products editor — same data as the desktop app's Settings > Unit
+// Products: [{ name, codes: [LINKED_STOCKCODE, ...] }] in the shared settings row.
+function renderUnitProductEditor(products) {
+  const el = document.getElementById('set-unit-products');
+  el.innerHTML = products.length
+    ? products.map((p, i) => `
+        <div class="up-row">
+          <div class="up-fields">
+            <input type="text" class="form-input up-name" value="${esc(p.name || '')}" placeholder="Name, e.g. 220mm Pod">
+            <input type="text" class="form-input up-codes" value="${esc((p.codes || []).join(', '))}" placeholder="Stock codes, e.g. POD11220, L.POD01" autocapitalize="characters">
+          </div>
+          <button class="up-remove" type="button" onclick="removeUnitProductRow(${i})" aria-label="Remove"><i class="ti ti-x"></i></button>
+        </div>`).join('')
+    : `<div style="font-size:12px;color:var(--faint);margin-bottom:8px;">No unit products set up yet</div>`;
+}
+
+// Read the rows as currently typed, so adding/removing a row keeps edits
+function readUnitProductForm() {
+  return [...document.querySelectorAll('#set-unit-products .up-row')].map(row => ({
+    name: row.querySelector('.up-name').value.trim(),
+    codes: row.querySelector('.up-codes').value.split(',').map(c => c.trim()).filter(Boolean),
+  }));
+}
+
+function addUnitProductRow() {
+  renderUnitProductEditor([...readUnitProductForm(), { name: '', codes: [] }]);
+  const names = document.querySelectorAll('#set-unit-products .up-name');
+  names[names.length - 1]?.focus();
+}
+
+function removeUnitProductRow(idx) {
+  renderUnitProductEditor(readUnitProductForm().filter((_, i) => i !== idx));
+}
+
+async function saveUnitProducts() {
+  const products = readUnitProductForm().filter(p => p.name || p.codes.length);
+  if (products.some(p => !p.name || !p.codes.length)) { showToast('Each product needs a name and at least one code'); return; }
+  const names = products.map(p => p.name.toLowerCase());
+  if (new Set(names).size !== names.length) { showToast('Product names must be unique'); return; }
+
+  const btn = document.getElementById('save-unit-products-btn');
+  btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    // Read the latest shared settings and change only unitProducts, so this
+    // never overwrites other settings the desktop app has changed meanwhile
+    const getRes = await fetch(`${settings.supaUrl}/rest/v1/capacity_app_settings?id=eq.1&select=settings`, { headers: supaHeaders() });
+    if (!getRes.ok) throw new Error(`read failed ${getRes.status}`);
+    const rows = await getRes.json();
+    if (!rows.length) throw new Error('shared settings row missing');
+    const shared = { ...(rows[0].settings || {}), unitProducts: products };
+    const res = await fetch(`${settings.supaUrl}/rest/v1/capacity_app_settings?id=eq.1`, {
+      method: 'PATCH',
+      headers: { ...supaHeaders(), 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+      body: JSON.stringify({ settings: shared, updated_at: new Date().toISOString() }),
+    });
+    if (!res.ok) throw new Error(`save failed ${res.status}`);
+
+    settings.unitProducts = products;
+    showToast('Unit products saved');
+    await loadAllData(true);
+    renderGradeTabs();
+    renderItemPicker();
+    renderUnitProductEditor(settings.unitProducts || []);
+  } catch (e) {
+    console.error('saveUnitProducts failed:', e);
+    showToast('Save failed — check connection');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Save unit products';
+  }
 }
 
 function renderItemPicker() {
