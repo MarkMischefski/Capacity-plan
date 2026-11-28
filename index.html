@@ -351,7 +351,9 @@
   .up-row { display: flex; gap: 6px; align-items: flex-start; margin-bottom: 8px; }
   .up-fields { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .up-fields .form-input { padding: 9px 10px; font-size: 14px; }
-  .up-remove { flex: 0 0 auto; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border2); background: var(--card); color: var(--muted); cursor: pointer; }
+  .up-remove { flex: 0 0 auto; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border2); background: var(--card); color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .up-remove.armed { background: var(--red); border-color: var(--red); color: #fff; }
+  .up-warn { font-size: 12px; line-height: 1.45; color: var(--text); background: rgba(239,68,68,0.12); border: 1px solid var(--red); border-radius: 8px; padding: 8px 10px; margin: -2px 0 10px; }
   @media (min-width: 900px) { .up-fields { flex-direction: row; } .up-fields .up-name { flex: 1; } .up-fields .up-codes { flex: 2; } }
   .item-picker { display: flex; flex-wrap: wrap; gap: 8px; }
   .item-chip {
@@ -602,6 +604,9 @@
           Renaming a product disconnects stock already entered under its old name.
         </div>
         <div id="set-unit-products"></div>
+        <div id="unit-products-unsaved" style="display:none;font-size:12px;color:var(--amber);margin-bottom:6px;">
+          Unsaved changes — press Save to apply, or leave Settings to discard.
+        </div>
         <button class="btn secondary" style="width:100%;margin-top:4px;" id="save-unit-products-btn" onclick="saveUnitProducts()">Save unit products</button>
       </div>
       <div class="form-row">
@@ -1346,6 +1351,7 @@ function renderSettingsPage() {
     : '';
   renderItemPicker();
   renderUnitProductEditor(settings.unitProducts || []);
+  document.getElementById('unit-products-unsaved').style.display = 'none';
 }
 
 // ── Unit products editor — same data as the desktop app's Settings > Unit
@@ -1359,7 +1365,7 @@ function renderUnitProductEditor(products) {
             <input type="text" class="form-input up-name" value="${esc(p.name || '')}" placeholder="Name, e.g. 220mm Pod">
             <input type="text" class="form-input up-codes" value="${esc((p.codes || []).join(', '))}" placeholder="Stock codes, e.g. POD11220, L.POD01" autocapitalize="characters">
           </div>
-          <button class="up-remove" type="button" onclick="removeUnitProductRow(${i})" aria-label="Remove"><i class="ti ti-x"></i></button>
+          <button class="up-remove" type="button" onclick="removeUnitProductRow(${i}, this)">Remove</button>
         </div>`).join('')
     : `<div style="font-size:12px;color:var(--faint);margin-bottom:8px;">No unit products set up yet</div>`;
 }
@@ -1374,12 +1380,45 @@ function readUnitProductForm() {
 
 function addUnitProductRow() {
   renderUnitProductEditor([...readUnitProductForm(), { name: '', codes: [] }]);
+  document.getElementById('unit-products-unsaved').style.display = 'block';
   const names = document.querySelectorAll('#set-unit-products .up-name');
   names[names.length - 1]?.focus();
 }
 
-function removeUnitProductRow(idx) {
-  renderUnitProductEditor(readUnitProductForm().filter((_, i) => i !== idx));
+// Stock counts, production and adjustments recorded under this product name (all branches)
+function unitRecordCount(name) {
+  if (!name) return 0;
+  const match = r => r.product_name === name;
+  return unitStockEntries.filter(match).length + unitProduction.filter(match).length + unitAdjustments.filter(match).length;
+}
+
+// Two taps to remove: the first arms the button, the second (within 4s) removes.
+// Removal still only takes effect when "Save unit products" is pressed.
+function removeUnitProductRow(idx, btn) {
+  const row = btn.closest('.up-row');
+  if (!btn.classList.contains('armed')) {
+    // Warn if this product has stock recorded (any branch), since removing it
+    // hides that stock on every device until it's re-added under the same name
+    const name = row.querySelector('.up-name').value.trim();
+    const n = unitRecordCount(name);
+    const warn = n > 0
+      ? `<b>${esc(name)}</b> has stock recorded (${n} ${n === 1 ? 'entry' : 'entries'}). Removing it hides that stock on all devices. The data is kept and comes back if you add the product again with exactly the same name.`
+      : '';
+    btn.classList.add('armed');
+    btn.textContent = 'Confirm';
+    if (warn) row.insertAdjacentHTML('afterend', `<div class="up-warn">${warn}</div>`);
+    clearTimeout(btn._disarm);
+    btn._disarm = setTimeout(() => {
+      btn.classList.remove('armed'); btn.textContent = 'Remove';
+      if (row.nextElementSibling?.classList.contains('up-warn')) row.nextElementSibling.remove();
+    }, warn ? 8000 : 4000);
+    return;
+  }
+  const rows = readUnitProductForm();
+  const name = rows[idx]?.name;
+  renderUnitProductEditor(rows.filter((_, i) => i !== idx));
+  document.getElementById('unit-products-unsaved').style.display = 'block';
+  if (name) showToast(`${name} removed — press Save to confirm`);
 }
 
 async function saveUnitProducts() {
@@ -1411,6 +1450,7 @@ async function saveUnitProducts() {
     renderGradeTabs();
     renderItemPicker();
     renderUnitProductEditor(settings.unitProducts || []);
+    document.getElementById('unit-products-unsaved').style.display = 'none';
   } catch (e) {
     console.error('saveUnitProducts failed:', e);
     showToast('Save failed — check connection');
