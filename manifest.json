@@ -1,7 +1,7 @@
 {
-  "name": "Block Stock",
-  "short_name": "Block Stock",
-  "description": "Mobile block stock entry — opening counts, production, and forecast overrides",
+  "name": "Product Planner",
+  "short_name": "Product Planner",
+  "description": "Product planner — stock forecast, production entry, stocktakes and projected stock",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

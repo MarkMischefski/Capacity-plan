@@ -5,7 +5,7 @@ Production capacity planning and block stock tracking for Expol. It has two part
 | File | App | For |
 |---|---|---|
 | `desktop.html` | **Machine Capacity** | Planners on desktop: capacity, scheduled jobs, block requirements, stock, analytics |
-| `index.html` | **Block Stock** (PWA) | Floor staff on mobile: stocktakes, daily production, forecast overrides for one branch |
+| `index.html` | **Product Planner** (PWA) | Floor staff on phone or desktop: stock forecast, production entry, stocktakes and projected stock for one branch |
 
 Both are self-contained static HTML pages (inline CSS and JS, no build step) that read and write data in **Supabase** through its REST API (`/rest/v1/...`).
 
@@ -13,8 +13,8 @@ Both are self-contained static HTML pages (inline CSS and JS, no build step) tha
 
 ```
 desktop.html            Desktop planning app (single file)
-index.html              Mobile Block Stock app (single file, PWA entry point)
-manifest.json           PWA manifest for the mobile app
+index.html              Product Planner app (single file, PWA entry point)
+manifest.json           PWA manifest for Product Planner
 sw.js                   Minimal pass-through service worker (needed to make the PWA installable; no offline caching)
 icon-*.png              PWA / home-screen icons (normal + maskable)
 apple-touch-icon.png    iOS home-screen icon
@@ -35,14 +35,16 @@ Navigation pages:
 
 External dependencies are loaded from CDNs: Chart.js 4.4.4 and Google Fonts (Inter, JetBrains Mono).
 
-## Mobile app — `index.html` (Block Stock)
+## Product Planner — `index.html`
 
-An installable PWA locked to one branch per device. Pages:
+An installable PWA locked to one branch per device. It uses a bottom tab bar on phones and a sidebar layout on screens 900px and wider. Pages:
 
-- **Stock / Forecast**: stock and forecast by grade, with grade tabs
-- **Today**: enter today's production
+- **Forecast**: current stock and a projected stock chart for one product (grade tabs), plus day-by-day production for last week, this week and next week. Entered production is green, a changed future forecast is blue, past days with nothing entered are dashed (stock assumes the template), and today is ringed. Today and future days show the quantity required that day.
+- **Charts**: the projected stock chart for every product shown on the device. Tap one to open its forecast.
 - **Stocktake**: enter opening stock counts
-- **Settings**: device setup (Supabase key, branch)
+- **Settings**: which products this device shows, plus device setup (Supabase key, branch)
+
+The projection starts at current stock, then for each working day to the end of next week adds forecast production and subtracts outstanding orders due that day (overdue orders count today). The line is green at or above 0 and red below.
 
 To install, open the page in Chrome (Android) or Safari (iOS) and use *Add to Home Screen*. The service worker always goes to the network, so the app needs a connection.
 
@@ -104,4 +106,4 @@ Notes:
 
 ## Development
 
-There is no build or test tooling. Edit the HTML files directly and reload the browser. Both files are large single-page apps: `desktop.html` is about 5,500 lines and `index.html` about 1,800. Each starts with its CSS `:root` theme variables, then the markup, then one `<script>` block, with `init()` near the end of the file.
+There is no build or test tooling. Edit the HTML files directly and reload the browser. Both files are large single-page apps: `desktop.html` is about 5,500 lines and `index.html` about 2,000. Each starts with its CSS `:root` theme variables, then the markup, then one `<script>` block, with `init()` near the end of the file.

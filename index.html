@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Block Stock</title>
+<title>Product Planner</title>
 
 <!-- PWA manifest -->
 <link rel="manifest" href="manifest.json">
@@ -12,7 +12,7 @@
 <!-- iOS "Add to Home Screen" support -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Block Stock">
+<meta name="apple-mobile-web-app-title" content="Product Planner">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
@@ -240,6 +240,8 @@
     color: var(--muted);
   }
   .day-dow.today { color: var(--accent); }
+  .day-date { font-weight: 500; color: var(--faint); }
+  .day-dow.today .day-date { color: var(--accent); }
   .day-input {
     width: 100%;
     text-align: center;
@@ -251,14 +253,36 @@
     border-radius: 6px;
     color: var(--text);
   }
-  .day-input:disabled { opacity: 0.4; }
-  .day-input.override { border-color: var(--blue); }
-  .day-input.actual    { border-color: var(--accent); }
+  /* Entered production (today or earlier) */
+  .day-input.actual   { background: rgba(34,197,94,0.14); border-color: var(--green); color: var(--text); }
+  /* Future day with a forecast override */
+  .day-input.override { background: rgba(59,130,246,0.14); border-color: var(--blue); }
+  /* Past day with nothing entered: template is assumed, so show it faded */
+  .day-input.assumed  { color: var(--faint); border-style: dashed; }
+  .day-input.today    { outline: 2px solid var(--accent); outline-offset: 2px; }
   .day-sub {
-    font-size: 8px;
+    font-size: 9px;
+    font-family: var(--mono);
     color: var(--faint);
-    height: 10px;
+    height: 11px;
+    white-space: nowrap;
   }
+  .day-sub.has-req { color: var(--amber); }
+
+  .fc-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 14px; font-size: 11px; color: var(--muted); }
+  .fc-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .fc-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; border: 1px solid var(--border2); background: var(--surface); }
+  .fc-legend i.actual   { background: rgba(34,197,94,0.25); border-color: var(--green); }
+  .fc-legend i.override { background: rgba(59,130,246,0.25); border-color: var(--blue); }
+  .fc-legend i.assumed  { border-style: dashed; }
+  .fc-legend i.today    { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .charts-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .chart-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 14px 12px; cursor: pointer; }
+  .chart-card-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .chart-card-name { font-weight: 700; font-size: 15px; }
+  .chart-card-stock { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .chart-card .proj-chart { margin-top: 6px; }
 
   .empty-state {
     text-align: center;
@@ -413,22 +437,6 @@
   }
   .today-row .grade-name { font-size: 12px; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; }
   .today-row .grade-sub  { font-size: 11px; color: var(--faint); margin-top: 1px; }
-  .prod-day-inputs {
-    flex: 1;
-    display: flex;
-    gap: 5px;
-    min-width: 0;
-  }
-  .prod-daycol-head {
-    flex: 1;
-    min-width: 0;
-    text-align: center;
-    font-size: 10px;
-    font-weight: 700;
-    color: var(--muted);
-    line-height: 1.3;
-  }
-  .prod-daycol-head.today { color: var(--accent); }
   .today-row .today-input {
     flex: 1;
     min-width: 0;
@@ -447,10 +455,79 @@
   input[type=number]::-webkit-outer-spin-button,
   input[type=number]::-webkit-inner-spin-button {
     -webkit-appearance: none;
+    appearance: none;
     margin: 0;
   }
   input[type=number] {
     -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
+  .nav-brand { display: none; }
+  .t-desk { display: none; }
+  @media (min-width: 900px) {
+    .t-phone { display: none; }
+    .t-desk { display: inline; }
+  }
+
+  /* ── Desktop: sidebar nav, wider content ── */
+  @media (min-width: 900px) {
+    body {
+      display: grid;
+      grid-template-columns: 210px minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      grid-template-areas: "nav header" "nav main" "nav status";
+      font-size: 14px;
+    }
+    .header { grid-area: header; padding: 16px 28px; }
+    .page-wrap { grid-area: main; }
+    .status-bar { grid-area: status; justify-content: flex-start; padding: 7px 28px; }
+
+    .bottom-nav {
+      grid-area: nav;
+      flex-direction: column;
+      gap: 4px;
+      border-top: none;
+      border-right: 1px solid var(--border);
+      padding: 0 12px 12px;
+    }
+    .nav-brand { display: block; font-size: 16px; font-weight: 700; padding: 18px 8px 16px; }
+    .nav-brand span { color: var(--accent); }
+    .nav-btn {
+      flex: 0 0 auto;
+      flex-direction: row;
+      justify-content: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+      background: transparent;
+      border-color: transparent;
+      cursor: pointer;
+    }
+    .nav-btn:hover { background: var(--card); color: var(--text); }
+    .nav-btn.active:hover { background: var(--accent); color: #fff; }
+
+    .grade-tabs { padding: 12px 28px; }
+    .grade-tab { cursor: pointer; }
+    .grade-tab:hover { color: var(--text); }
+    .content { padding: 24px 28px; }
+    .content.narrow > * { max-width: 640px; }
+
+    /* Forecast: stock + chart on the left, week inputs on the right */
+    .stock-card { max-width: 1200px; padding: 22px; }
+    .fc-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px; align-items: start; }
+    .fc-grid .week-block:first-child { margin-top: 0; }
+    .day-input { font-size: 15px; padding: 9px 2px; }
+    .day-dow { font-size: 11px; }
+    .qty-btn { cursor: pointer; }
+    .qty-btn:hover { border-color: var(--muted); }
+
+    .charts-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+    .chart-card:hover { border-color: var(--border2); }
+
+    .modal-overlay { align-items: center; justify-content: center; }
+    .modal-sheet { max-width: 440px; border-radius: 14px; }
+    .toast { bottom: 50px; }
   }
 
 </style>
@@ -459,12 +536,12 @@
 
   <div id="splash-screen">
     <img src="icon-512.png" alt="" class="splash-icon">
-    <div class="splash-title">Block <span>Stock</span></div>
+    <div class="splash-title">Product <span>Planner</span></div>
     <div class="splash-status" id="splash-status">Connecting to database…</div>
   </div>
 
   <div class="header">
-    <h1 id="page-title">Block <span>Forecast</span></h1>
+    <h1 id="page-title"><span class="t-phone">Product <span>Planner</span></span><span class="t-desk"><span>Forecast</span></span></h1>
     <div class="branch-name" id="branch-name-display">Loading…</div>
   </div>
 
@@ -478,9 +555,9 @@
     </div>
   </div>
 
-  <!-- ══ TODAY'S PRODUCTION PAGE ══ -->
-  <div id="page-today" class="page-wrap" style="display:none;">
-    <div class="content" id="today-content">
+  <!-- ══ CHARTS PAGE — projected stock for every shown product ══ -->
+  <div id="page-charts" class="page-wrap" style="display:none;">
+    <div class="content" id="charts-content">
       <div class="empty-state">
         <div>Loading…</div>
       </div>
@@ -489,7 +566,7 @@
 
   <!-- ══ STOCKTAKE PAGE ══ -->
   <div id="page-stocktake" class="page-wrap" style="display:none;">
-    <div class="content" id="stocktake-content">
+    <div class="content narrow" id="stocktake-content">
       <div class="empty-state">
         <div>Loading…</div>
       </div>
@@ -498,7 +575,7 @@
 
   <!-- ══ SETTINGS PAGE ══ -->
   <div id="page-settings" class="page-wrap" style="display:none;">
-    <div class="content">
+    <div class="content narrow">
       <div class="form-row">
         <div class="form-label" style="display:flex;justify-content:space-between;align-items:center;">
           <span>Products to show on this device</span>
@@ -533,11 +610,12 @@
   </div>
 
   <div class="bottom-nav">
+    <div class="nav-brand">Product <span>Planner</span></div>
     <div class="nav-btn active" id="nav-stock-btn" onclick="showPage('stock')">
-      <i class="ti ti-chart-line"></i>Forecast
+      <i class="ti ti-calendar-stats"></i>Forecast
     </div>
-    <div class="nav-btn" id="nav-today-btn" onclick="showPage('today')">
-      <i class="ti ti-calendar-event"></i>Production
+    <div class="nav-btn" id="nav-charts-btn" onclick="showPage('charts')">
+      <i class="ti ti-chart-line"></i>Charts
     </div>
     <div class="nav-btn" id="nav-stocktake-btn" onclick="showPage('stocktake')">
       <i class="ti ti-clipboard-list"></i>Stocktake
@@ -1214,22 +1292,30 @@ function renderGradeTabs() {
   `).join('');
 }
 
+const PAGES = {
+  // Phone shows the app name here; desktop has it in the sidebar, so shows the page name
+  stock:     '<span class="t-phone">Product <span>Planner</span></span><span class="t-desk"><span>Forecast</span></span>',
+  charts:    '<span>Charts</span>',
+  stocktake: '<span>Stocktake</span>',
+  settings:  '<span>Settings</span>',
+};
+let currentPage = 'stock';
+
 function showPage(page) {
-  document.getElementById('page-stock').style.display     = page === 'stock' ? 'flex' : 'none';
-  document.getElementById('page-today').style.display     = page === 'today' ? 'flex' : 'none';
-  document.getElementById('page-stocktake').style.display  = page === 'stocktake' ? 'flex' : 'none';
-  document.getElementById('page-settings').style.display  = page === 'settings' ? 'flex' : 'none';
-  document.getElementById('nav-stock-btn').classList.toggle('active', page === 'stock');
-  document.getElementById('nav-today-btn').classList.toggle('active', page === 'today');
-  document.getElementById('nav-stocktake-btn').classList.toggle('active', page === 'stocktake');
-  document.getElementById('nav-settings-btn').classList.toggle('active', page === 'settings');
-  document.getElementById('page-title').innerHTML = page === 'stock' ? 'Block <span>Forecast</span>'
-    : page === 'today' ? '<span>Production</span>'
-    : page === 'stocktake' ? '<span>Stocktake</span>'
-    : '<span>Settings</span>';
-  if (page === 'today') renderTodayPage();
-  if (page === 'stocktake') renderStocktakePage();
-  if (page === 'settings') renderSettingsPage();
+  currentPage = page;
+  Object.keys(PAGES).forEach(p => {
+    document.getElementById(`page-${p}`).style.display = p === page ? 'flex' : 'none';
+    document.getElementById(`nav-${p}-btn`).classList.toggle('active', p === page);
+  });
+  document.getElementById('page-title').innerHTML = PAGES[page];
+  renderCurrentPage();
+}
+
+function renderCurrentPage() {
+  if (currentPage === 'stock') renderContent();
+  else if (currentPage === 'charts') renderChartsPage();
+  else if (currentPage === 'stocktake') renderStocktakePage();
+  else if (currentPage === 'settings') renderSettingsPage();
 }
 
 function renderSettingsPage() {
@@ -1276,7 +1362,6 @@ function applyHiddenItems(list) {
   saveLocalSettings();
   renderItemPicker();
   renderGradeTabs();   // refresh the Forecast tabs so it's right when the user goes back
-  renderContent();
 }
 
 function esc(s) {
@@ -1324,15 +1409,22 @@ function selectItem(type, key) {
 // rules as the week requirement totals. Anything already due (today or
 // overdue) lands on today, or on the first working day if today is a weekend.
 // ══════════════════════════════════════════════
-function calcStockProjection(bn, isUnit, key, currentStock, windowDays) {
+// Working days from today (if a weekday) to the end of the window: the days
+// the projection and the per-day "req" labels are calculated for.
+function projectionDays(windowDays) {
   const today = todayLocal();
-  const todayIsWorkday = windowDays.includes(today);
-  const targets = [...(todayIsWorkday ? [today] : []), ...windowDays.filter(d => d > today)];
-  if (!targets.length) return [];
+  return windowDays.filter(d => d >= today);
+}
+
+// Outstanding requirement per day for the given days ({ date: qty }).
+// Blocks are fractional here; round only for display.
+function calcDailyRequirement(bn, isUnit, key, targets) {
+  const today = todayLocal();
+  const req = Object.fromEntries(targets.map(t => [t, 0]));
+  if (!targets.length) return req;
   const lastDay = targets[targets.length - 1];
   const bucketOf = d => targets.find(t => t >= (d < today ? today : d));
 
-  const req = Object.fromEntries(targets.map(t => [t, 0]));
   if (isUnit) {
     const codes = getUnitProductCodes(key);
     salesLines.forEach(sl => {
@@ -1364,6 +1456,14 @@ function calcStockProjection(bn, isUnit, key, currentStock, windowDays) {
       });
     }
   }
+  return req;
+}
+
+function calcStockProjection(bn, isUnit, key, currentStock, windowDays) {
+  const today = todayLocal();
+  const targets = projectionDays(windowDays);
+  if (!targets.length) return [];
+  const req = calcDailyRequirement(bn, isUnit, key, targets);
 
   // Today's production is already in current stock if it was entered, and
   // isn't forecast otherwise (same as the week forecast totals), so only
@@ -1382,7 +1482,7 @@ function calcStockProjection(bn, isUnit, key, currentStock, windowDays) {
   return points;
 }
 
-function renderProjectionChart(points) {
+function renderProjectionChart(points, title = 'Projected stock') {
   if (points.length < 2) return '';
   const W = 340, H = 150, padL = 34, padR = 10, padT = 12, padB = 22;
   const vals = points.map(p => p.value);
@@ -1424,7 +1524,7 @@ function renderProjectionChart(points) {
 
   return `
     <div class="proj-chart">
-      <div class="week-block-title"><span>Projected stock</span></div>
+      ${title ? `<div class="week-block-title"><span>${title}</span></div>` : ''}
       <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Projected stock holding by day">
         <g style="font-family:var(--mono);font-size:9px;fill:var(--faint)">${yLabels}${xLabels}</g>
         <line x1="${padL}" y1="${y(0)}" x2="${W - padR}" y2="${y(0)}" style="stroke:var(--border2);stroke-dasharray:3 3"/>
@@ -1452,22 +1552,26 @@ function renderContent() {
   const stock = isUnit ? calcUnitStock(bn, key) : calcBlockStock(bn, key);
   const currentStock = stock ? stock.current : 0;
 
-  const weeks2 = Array.from({length: 2}, (_, i) => {
-    const days = getWeekDates(i).slice(0, 5).map(d => fmtDateLocal(d));
-    const label = i === 0 ? 'This week' : 'Next week';
-    return { days, label, offset: i };
-  });
+  // Last week (so production can still be entered for it), this week, next week
+  const weeks = [-1, 0, 1].map(i => ({
+    days: getWeekDates(i).slice(0, 5).map(d => fmtDateLocal(d)),
+    label: i === -1 ? 'Last week' : i === 0 ? 'This week' : 'Next week',
+    offset: i,
+  }));
+  const forwardDays = weeks.filter(w => w.offset >= 0).flatMap(w => w.days);
 
   const today = todayLocal();
-  const currentWeekStart = weeks2[0].days[0];
+  const dailyReq = calcDailyRequirement(bn, isUnit, key, projectionDays(forwardDays));
 
   const slMap = _slMap;
   const mMap  = _mMap;
   const stMap = _stMap;
 
-  const weekBlocks = weeks2.map(wk => {
+  const weekBlocks = weeks.map(wk => {
     let required = 0;
-    if (isUnit) {
+    if (wk.offset < 0) {
+      // Past week: outstanding jobs from it are overdue and counted in this week
+    } else if (isUnit) {
       // Unit products: direct unit count from outstanding sales lines matched
       // via LINKED_STOCKCODE — no cubic/blockM3 conversion at all.
       const codes = getUnitProductCodes(key);
@@ -1518,143 +1622,115 @@ function renderContent() {
 
     const forecast = isUnit ? getUnitForecastForWeek(bn, key, wk.days) : getForecastForWeek(bn, key, wk.days);
 
+    let made = 0;
     const dayCells = wk.days.map(d => {
       const actual = isUnit ? getUnitActualProduction(bn, key, d) : getActualProduction(bn, key, d);
       const tmpl = isUnit ? getUnitTemplateQty(bn, key, d) : getTemplateQty(bn, key, d);
-      const isPast = d < currentWeekStart;
       const isToday = d === today;
       const isFuture = d > today;
       const qty = actual !== null ? actual.qty : tmpl;
-      const isOverride = isFuture && actual !== null;
-      const dow = DOW_LABELS[(new Date(d+'T00:00:00').getDay()+6)%7];
-      const cls = isOverride ? 'override' : (!isFuture && actual !== null) ? 'actual' : '';
-      const subLabel = isPast ? '' : isToday ? 'today' : isOverride ? 'override' : 'template';
+      if (!isFuture && actual !== null) made += actual.qty;
+      // actual = production entered; override = future forecast changed;
+      // assumed = past day with nothing entered (stock assumes the template)
+      const cls = [
+        actual !== null ? (isFuture ? 'override' : 'actual') : (d < today ? 'assumed' : ''),
+        isToday ? 'today' : '',
+      ].join(' ');
+      const dt = new Date(d+'T00:00:00');
+      const dow = DOW_LABELS[(dt.getDay()+6)%7];
+      let sub = '';
+      if (d in dailyReq) {
+        const r = Math.ceil(Math.round(dailyReq[d] * 100) / 100);
+        sub = r > 0 ? `<div class="day-sub has-req">${r} req</div>` : `<div class="day-sub">–</div>`;
+      } else {
+        sub = `<div class="day-sub"></div>`;
+      }
       return `
         <div class="day-col">
-          <div class="day-dow ${isToday?'today':''}">${dow}</div>
+          <div class="day-dow ${isToday?'today':''}">${dow} <span class="day-date">${dt.getDate()}</span></div>
           <input type="number" min="0" inputmode="numeric" class="day-input ${cls}" value="${qty}"
-            ${isPast ? 'disabled' : ''}
             onfocus="this.select()"
             onchange="${isUnit ? `saveUnitDayForecast('${key}','${d}',this.value,${isFuture})` : `saveDayForecast('${key}','${d}',this.value,${isFuture})`}">
-          <div class="day-sub">${subLabel}</div>
+          ${sub}
         </div>`;
     }).join('');
 
+    const summary = wk.offset < 0 ? `${made} made` : `${required} req / ${forecast} fcast`;
     return `
       <div class="week-block">
         <div class="week-block-title">
           <span>${wk.label}</span>
-          <span class="req-fcast">${required} req / ${forecast} fcast</span>
+          <span class="req-fcast">${summary}</span>
         </div>
         <div class="day-row">${dayCells}</div>
       </div>`;
   }).join('');
 
   const stockCol = currentStock <= 0 ? 'var(--red)' : 'var(--text)';
-  const projection = calcStockProjection(bn, isUnit, key, currentStock, weeks2.flatMap(w => w.days));
+  const projection = calcStockProjection(bn, isUnit, key, currentStock, forwardDays);
 
   el.innerHTML = `
     <div class="stock-card">
-      <div class="stock-top">
-        <div>
-          <div class="stock-label">Current stock — ${displayName}</div>
-          <div class="stock-val" style="color:${stockCol}">${Math.round(currentStock)}</div>
+      <div class="fc-grid">
+        <div class="fc-side">
+          <div class="stock-top">
+            <div>
+              <div class="stock-label">Current stock — ${displayName}</div>
+              <div class="stock-val" style="color:${stockCol}">${Math.round(currentStock)}</div>
+            </div>
+          </div>
+          <div class="qty-actions">
+            <div class="qty-btn" onclick="openModal('opening')"><i class="ti ti-clipboard-list"></i> Stocktake</div>
+            <div class="qty-btn primary" onclick="openModal('production')"><i class="ti ti-plus"></i> Add production</div>
+          </div>
+          ${renderProjectionChart(projection)}
+        </div>
+        <div class="fc-weeks">
+          ${weekBlocks}
+          <div class="fc-legend">
+            <span><i class="actual"></i>Production entered</span>
+            <span><i class="override"></i>Forecast changed</span>
+            <span><i></i>Template forecast</span>
+            <span><i class="assumed"></i>Not entered (template assumed)</span>
+            <span><i class="today"></i>Today</span>
+          </div>
         </div>
       </div>
-      <div class="qty-actions">
-        <div class="qty-btn" onclick="openModal('opening')"><i class="ti ti-clipboard-list"></i> Stocktake</div>
-        <div class="qty-btn primary" onclick="openModal('production')"><i class="ti ti-plus"></i> Add production</div>
-      </div>
-      ${renderProjectionChart(projection)}
-      ${weekBlocks}
     </div>`;
 }
 
 // ══════════════════════════════════════════════
-// SAVE DAY INPUT (override forecast / record actual)
+// CHARTS PAGE — projected stock for every product shown on this device
 // ══════════════════════════════════════════════
-// ══════════════════════════════════════════════
-// PRODUCTION PAGE — all grades on one screen, today + previous 2 weekdays
-// ══════════════════════════════════════════════
-function getPrevWeekdays(count) {
-  // Returns the last `count` weekdays strictly before today, oldest first
-  const days = [];
-  let d = new Date();
-  while (days.length < count) {
-    d.setDate(d.getDate() - 1);
-    const dow = (d.getDay() + 6) % 7; // Mon=0..Sun=6
-    if (dow <= 4) days.unshift(fmtDateLocal(d));
-  }
-  return days;
-}
-
-function renderTodayPage() {
-  const el = document.getElementById('today-content');
+function renderChartsPage() {
+  const el = document.getElementById('charts-content');
   const bn = settings.branchNo;
-  const today = todayLocal();
-  const prevDays = getPrevWeekdays(2);
-  const allDays = [...prevDays, today]; // oldest -> today, left to right
-
   const items = getVisibleItems(bn);
-
   if (!items.length) {
-    el.innerHTML = `<div class="empty-state"><i class="ti ti-calendar-event"></i><div>No grades or products to show</div></div>`;
+    el.innerHTML = `<div class="empty-state"><i class="ti ti-chart-line"></i><div>No products to show</div></div>`;
     return;
   }
-
-  const dayHeaderCells = allDays.map(d => {
-    const isToday = d === today;
-    const dow = new Date(d+'T00:00:00').toLocaleDateString('en-NZ', { weekday: 'short' });
-    const dnum = new Date(d+'T00:00:00').getDate();
-    return `<div class="prod-daycol-head ${isToday?'today':''}">${dow}<br>${dnum}</div>`;
-  }).join('');
-
-  const rows = items.map(item => {
+  const forwardDays = [0, 1].flatMap(i => getWeekDates(i).slice(0, 5).map(d => fmtDateLocal(d)));
+  el.innerHTML = `<div class="charts-grid">${items.map(item => {
     const isUnit = item.type === 'unit';
-    const dayCells = allDays.map(d => {
-      const actual = isUnit ? getUnitActualProduction(bn, item.key, d) : getActualProduction(bn, item.key, d);
-      const tmpl = isUnit ? getUnitTemplateQty(bn, item.key, d) : getTemplateQty(bn, item.key, d);
-      const qty = actual !== null ? actual.qty : tmpl;
-      const cls = actual !== null ? 'actual' : '';
-      return `<input type="number" min="0" inputmode="numeric" class="today-input ${cls}" value="${qty}"
-        onfocus="this.select()" onchange="saveTodayProduction('${item.type}','${item.key}','${d}', this.value)">`;
-    }).join('');
+    const stock = isUnit ? calcUnitStock(bn, item.key) : calcBlockStock(bn, item.key);
+    const current = stock ? stock.current : 0;
+    const points = calcStockProjection(bn, isUnit, item.key, current, forwardDays);
     return `
-      <div class="today-row">
-        <div class="grade-name" style="flex:0 0 70px;">${item.label}</div>
-        <div class="prod-day-inputs">${dayCells}</div>
+      <div class="chart-card" onclick="openItemForecast('${item.type}', ${JSON.stringify(item.key).replace(/"/g, '&quot;')})">
+        <div class="chart-card-head">
+          <span class="chart-card-name">${esc(item.label)}</span>
+          <span class="chart-card-stock">${Math.round(current)} in stock</span>
+        </div>
+        ${renderProjectionChart(points, '')}
       </div>`;
-  }).join('');
-
-  el.innerHTML = `
-    <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">${branchName(bn)}</div>
-    <div class="today-row" style="background:transparent;border:none;padding:0 0 4px;">
-      <div style="flex:0 0 70px;"></div>
-      <div class="prod-day-inputs">${dayHeaderCells}</div>
-    </div>
-    ${rows}
-    <div style="font-size:11px;color:var(--faint);margin-top:10px;text-align:center;">
-      Need to go back further? Use the Stock tab to enter production for any past date.
-    </div>`;
+  }).join('')}</div>`;
 }
 
-async function saveTodayProduction(itemType, key, dateStr, qty) {
-  const bn = settings.branchNo;
-  const qtyInt = parseInt(qty) || 0;
-  const isUnit = itemType === 'unit';
-  const table = isUnit ? 'unit_production' : 'block_production';
-  const keyField = isUnit ? 'product_name' : 'grade';
-
-  const list = isUnit ? unitProduction : blockProduction;
-  const existing = list.find(
-    p => Number(p.branch_no) === Number(bn) && p[keyField] === key && p.production_date === dateStr
-  );
-  if (existing) await sbDelete(table, existing.id);
-  await sbInsert(table, { branch_no: Number(bn), [keyField]: key, production_date: dateStr, qty: qtyInt, notes: 'Actual production' });
-
-  showToast('Saved');
-  await loadAllData(true);
-  renderTodayPage();
+function openItemForecast(type, key) {
+  activeItem = { type, key };
+  renderGradeTabs();
+  showPage('stock');
 }
 
 // ══════════════════════════════════════════════
@@ -1931,11 +2007,8 @@ async function init(force = true) {
   const ok = await loadAllData(force);
   if (ok) {
     renderGradeTabs();
-    const onTodayPage     = document.getElementById('page-today').style.display !== 'none';
-    const onStocktakePage = document.getElementById('page-stocktake').style.display !== 'none';
-    if (onTodayPage) renderTodayPage();
-    else if (onStocktakePage) renderStocktakePage();
-    else renderContent();
+    // Don't redraw the Settings form itself: it would wipe anything mid-typing
+    if (currentPage === 'settings') renderItemPicker(); else renderCurrentPage();
   }
   hideSplash();
 }
