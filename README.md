@@ -44,6 +44,8 @@ An installable PWA locked to one branch per device. It uses a bottom tab bar on 
 - **Stocktake**: enter opening stock counts
 - **Settings**: which products this device shows, plus device setup (Supabase key, branch)
 
+Current stock is the latest stocktake, plus production since (entered, or the template forecast for days with nothing entered, including today), plus adjustments and transfers, minus blocks used by completed jobs. Jobs on machines with **Block forecast** switched off in the desktop Settings are left out of both usage and requirement. The Stocktake page and variance notes leave out today's unentered forecast.
+
 The projection starts at current stock, then for each working day to the end of next week adds forecast production and subtracts outstanding orders due that day (overdue orders count today). The line is green at or above 0 and red below.
 
 To install, open the page in Chrome (Android) or Safari (iOS) and use *Add to Home Screen*. The service worker always goes to the network, so the app needs a connection.

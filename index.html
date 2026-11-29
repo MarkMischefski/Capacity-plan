@@ -947,6 +947,12 @@ function orderedGrades(grades) {
 // ══════════════════════════════════════════════
 // CORE CALC — ported faithfully from desktop calcBlockStock()
 // ══════════════════════════════════════════════
+// Jobs on machines with "Block forecast" switched off (desktop Settings) don't
+// consume blocks, so they count towards neither block usage nor requirement.
+function usesBlocks(machine) {
+  return machine.block_moulder !== false;
+}
+
 function getTemplateQty(bn, grade, dateStr) {
   const d = new Date(dateStr + 'T00:00:00');
   const dow = (d.getDay() + 6) % 7;
@@ -1006,7 +1012,7 @@ function gradeHasRequirement(bn, grade) {
     (fourWeekDays.includes(j.startdate) || j.startdate < fourWeekDays[0])
   ).forEach(j => {
     const m = mMap[Number(j.machineno)];
-    if (!m || Number(m.branchno) !== bn) return;
+    if (!m || Number(m.branchno) !== bn || !usesBlocks(m)) return;
     const sl = slMap[Number(j.line_seqno)]; if (!sl) return;
     const st = stMap[sl.stockcode];
     if (!st || (st.x_grade||'').trim() !== grade || !parseFloat(st.x_cubic)) return;
@@ -1040,6 +1046,7 @@ function calcBlockStock(branchNo, grade) {
 
   const todayStr = todayLocal();
   let produced = 0;
+  let todayForecast = 0; // part of produced that is today's forecast, not yet entered
   for (let d = new Date(baseDate + 'T00:00:00'); fmtDateLocal(d) <= todayStr; d.setDate(d.getDate() + 1)) {
     const dow = (d.getDay() + 6) % 7;
     if (dow > 4) continue;
@@ -1047,8 +1054,10 @@ function calcBlockStock(branchNo, grade) {
     const actual = getActualProduction(bn, grade, dateStr);
     if (actual !== null) {
       produced += actual.qty;
-    } else if (dateStr !== todayStr) {
-      produced += getTemplateQty(bn, grade, dateStr);
+    } else {
+      const tmpl = getTemplateQty(bn, grade, dateStr);
+      produced += tmpl;
+      if (dateStr === todayStr) todayForecast = tmpl;
     }
   }
 
@@ -1078,7 +1087,7 @@ function calcBlockStock(branchNo, grade) {
     .filter(j => (Number(j.iscomplete) === 1 || Number(j.iscomplete) === 2) && jobCompletedAfterBase(j))
     .forEach(j => {
       const m = machineMap[Number(j.machineno)];
-      if (!m || Number(m.branchno) !== bn) return;
+      if (!m || Number(m.branchno) !== bn || !usesBlocks(m)) return;
       const sl = slMap[Number(j.line_seqno)];
       if (!sl) return;
       const stock = stockMap[sl.stockcode];
@@ -1121,7 +1130,7 @@ function calcBlockStock(branchNo, grade) {
   }
 
   const current = baseQty + produced + adjustments - usedBlocks + transferMovement;
-  const result = { baseQty, baseDate, produced, adjustments, usedBlocks, transferMovement, current };
+  const result = { baseQty, baseDate, produced, todayForecast, adjustments, usedBlocks, transferMovement, current };
   _blockStockCache[cacheKey] = result;
   return result;
 }
@@ -1196,6 +1205,7 @@ function calcUnitStock(branchNo, productName) {
 
   const todayStr = todayLocal();
   let produced = 0;
+  let todayForecast = 0; // part of produced that is today's forecast, not yet entered
   for (let d = new Date(baseDate + 'T00:00:00'); fmtDateLocal(d) <= todayStr; d.setDate(d.getDate() + 1)) {
     const dow = (d.getDay() + 6) % 7;
     if (dow > 4) continue;
@@ -1203,8 +1213,10 @@ function calcUnitStock(branchNo, productName) {
     const actual = getUnitActualProduction(bn, productName, dateStr);
     if (actual !== null) {
       produced += actual.qty;
-    } else if (dateStr !== todayStr) {
-      produced += getUnitTemplateQty(bn, productName, dateStr);
+    } else {
+      const tmpl = getUnitTemplateQty(bn, productName, dateStr);
+      produced += tmpl;
+      if (dateStr === todayStr) todayForecast = tmpl;
     }
   }
 
@@ -1264,7 +1276,7 @@ function calcUnitStock(branchNo, productName) {
   }
 
   const current = baseQty + produced + adjustments - usedUnits;
-  const result = { baseQty, baseDate, produced, adjustments, usedBlocks: usedUnits, current };
+  const result = { baseQty, baseDate, produced, todayForecast, adjustments, usedBlocks: usedUnits, current };
   _unitStockCache[cacheKey] = result;
   return result;
 }
@@ -1574,7 +1586,7 @@ function calcDailyRequirement(bn, isUnit, key, targets) {
         if (Number(j.iscomplete) !== 0 && Number(j.iscomplete) !== 4) return;
         if (!j.startdate || j.startdate > lastDay) return;
         const m = _mMap[Number(j.machineno)];
-        if (!m || Number(m.branchno) !== bn) return;
+        if (!m || Number(m.branchno) !== bn || !usesBlocks(m)) return;
         const sl = _slMap[Number(j.line_seqno)]; if (!sl) return;
         const st = _stMap[sl.stockcode];
         if (!st || (st.x_grade||'').trim() !== key || !parseFloat(st.x_cubic)) return;
@@ -1595,9 +1607,8 @@ function calcStockProjection(bn, isUnit, key, currentStock, windowDays) {
   if (!targets.length) return [];
   const req = calcDailyRequirement(bn, isUnit, key, targets);
 
-  // Today's production is already in current stock if it was entered, and
-  // isn't forecast otherwise (same as the week forecast totals), so only
-  // future days add production.
+  // Today's production (entered, or forecast until it is) is already in
+  // current stock, so only future days add production.
   const points = [{ date: null, label: 'Now', value: Math.round(currentStock) }];
   let running = currentStock;
   targets.forEach(d => {
@@ -1738,7 +1749,7 @@ function renderContent() {
         return wk.days.includes(j.startdate);
       }).forEach(j => {
         const m = mMap[Number(j.machineno)];
-        if (!m || Number(m.branchno) !== bn) return;
+        if (!m || Number(m.branchno) !== bn || !usesBlocks(m)) return;
         const sl = slMap[Number(j.line_seqno)]; if (!sl) return;
         const st = stMap[sl.stockcode];
         if (!st || (st.x_grade||'').trim() !== key || !parseFloat(st.x_cubic)) return;
@@ -1807,6 +1818,7 @@ function renderContent() {
             <div>
               <div class="stock-label">Current stock — ${displayName}</div>
               <div class="stock-val" style="color:${stockCol}">${Math.round(currentStock)}</div>
+              ${stock && stock.todayForecast > 0 ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">incl. ${stock.todayForecast} forecast today</div>` : ''}
             </div>
           </div>
           <div class="qty-actions">
@@ -1881,7 +1893,7 @@ function renderStocktakePage() {
   const rows = items.map(item => {
     const isUnit = item.type === 'unit';
     const stock = isUnit ? calcUnitStock(bn, item.key) : calcBlockStock(bn, item.key);
-    const systemQty = stock ? Math.round(stock.current) : null;
+    const systemQty = stock ? Math.round(stock.current - stock.todayForecast) : null; // excludes today's forecast
     return `
       <div class="today-row">
         <div style="flex:1;">
@@ -1992,8 +2004,10 @@ async function saveStocktakeEntry(bn, grade, dt, qty) {
   if (dt <= todayLocal()) {
     const priorStock = calcBlockStock(bn, grade);
     if (priorStock) {
-      const variance = qty - Math.round(priorStock.current);
-      if (variance !== 0) varianceNote = ` (variance ${variance > 0 ? '+' : ''}${variance} vs system: was ${Math.round(priorStock.current)})`;
+      // Compare the count with what should be there, not today's forecast
+      const system = Math.round(priorStock.current - priorStock.todayForecast);
+      const variance = qty - system;
+      if (variance !== 0) varianceNote = ` (variance ${variance > 0 ? '+' : ''}${variance} vs system: was ${system})`;
     }
   }
   const ok = await sbInsert('block_stock_entries', { branch_no: bn, grade, entry_date: dt, entry_timestamp: new Date().toISOString(), qty, notes: 'Opening count' + varianceNote });
@@ -2016,8 +2030,10 @@ async function saveUnitStocktakeEntry(bn, productName, dt, qty) {
   if (dt <= todayLocal()) {
     const priorStock = calcUnitStock(bn, productName);
     if (priorStock) {
-      const variance = qty - Math.round(priorStock.current);
-      if (variance !== 0) varianceNote = ` (variance ${variance > 0 ? '+' : ''}${variance} vs system: was ${Math.round(priorStock.current)})`;
+      // Compare the count with what should be there, not today's forecast
+      const system = Math.round(priorStock.current - priorStock.todayForecast);
+      const variance = qty - system;
+      if (variance !== 0) varianceNote = ` (variance ${variance > 0 ? '+' : ''}${variance} vs system: was ${system})`;
     }
   }
   const ok = await sbInsert('unit_stock_entries', { branch_no: bn, product_name: productName, entry_date: dt, entry_timestamp: new Date().toISOString(), qty, notes: 'Opening count' + varianceNote });
