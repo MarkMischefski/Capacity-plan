@@ -39,12 +39,12 @@ External dependencies are loaded from CDNs: Chart.js 4.4.4 and Google Fonts (Int
 
 An installable PWA locked to one branch per device. It uses a bottom tab bar on phones and a sidebar layout on screens 900px and wider. Pages:
 
-- **Forecast**: current stock and a projected stock chart for one product (grade tabs), plus day-by-day production for last week, this week and next week. Entered production is green, a changed future forecast is blue, past days with nothing entered are dashed (stock assumes the template), and today is ringed. Today and future days show the quantity required that day.
+- **Forecast**: current stock and a projected stock chart for one product (grade tabs), plus day-by-day production for last week, this week and next week. Entered production is green, a changed future forecast is blue, past days with nothing entered are dashed (stock assumes the template), today is ringed, and the latest stocktake's day is purple with its count. Today and future days show the quantity required that day.
 - **Charts**: the projected stock chart for every product shown on the device. Tap one to open its forecast.
-- **Stocktake**: enter opening stock counts
-- **Settings**: which products this device shows, plus device setup (Supabase key, branch)
+- **Stocktake**: enter stock counts. Shows the variance against the system figure as you type and after saving
+- **Settings**: which products this device shows (unit products with no stock or orders at the branch yet start switched off), the shared unit products list, plus device setup (Supabase key, branch)
 
-Current stock is the latest stocktake, plus production since (entered, or the template forecast for days with nothing entered, including today), plus adjustments and transfers, minus blocks used by completed jobs. Jobs on machines with **Block forecast** switched off in the desktop Settings are left out of both usage and requirement. The Stocktake page and variance notes leave out today's unentered forecast.
+Current stock is the latest stocktake, plus production since (entered, or the template forecast for past days with nothing entered), plus adjustments and transfers, minus blocks used by completed jobs. Jobs on machines with **Block forecast** switched off in the desktop Settings are left out of both usage and requirement. Today's production counts once it is entered; until then its forecast is in the projection and balances but not in current stock. A stocktake is assumed to be taken in the morning, so after a later one, set today's production to only what was made after the count.
 
 The projection starts at current stock, then for each working day to the end of next week adds forecast production and subtracts outstanding orders due that day (overdue orders count today). The line is green at or above 0 and red below.
 

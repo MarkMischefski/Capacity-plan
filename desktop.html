@@ -2693,9 +2693,9 @@ function renderDashBlockProduction(branches) {
 
     // Single running balance across the whole 5-day window — starts at
     // current stock, then walks every day in the window. currentStock already
-    // includes everything PRODUCED up to and including today (via
-    // calcBlockStock's own day-by-day walk), so today's production must not
-    // be re-added. But currentStock does NOT subtract outstanding requirement
+    // includes production entered for today, but not today's forecast, so
+    // productionToCome adds that only while nothing has been entered.
+    // Also, currentStock does NOT subtract outstanding requirement
     // (calcBlockStock only deducts COMPLETED jobs, not planned/outstanding
     // ones) — so today's requirement still needs to come off the balance here,
     // same as every future day's requirement does.
@@ -2706,7 +2706,7 @@ function renderDashBlockProduction(branches) {
       const actual   = getActualProduction(bn, grade, d);
       const fcastQty = actual !== null ? actual.qty : getTemplateQty(bn, grade, d);
       const dayReqShare = weekCubic > 0 ? totalRequired * (cubicByDay[d] / weekCubic) : 0;
-      if (isFuture) runningBal += fcastQty;   // production: only future days, today's is already in currentStock
+      runningBal += productionToCome(actual, getTemplateQty(bn, grade, d), d); // entered production for today is already in currentStock
       runningBal -= dayReqShare;              // requirement: every day in the window, including today
       const highlighted = isCellHighlighted(bn, grade, d);
       const cellBg = highlighted ? 'background:#fde04733;border-radius:6px;' : '';
@@ -2826,7 +2826,7 @@ function renderDashUnitProducts(branches) {
       const actual   = getUnitActualProduction(bn, productName, d);
       const fcastQty = actual !== null ? actual.qty : getUnitTemplateQty(bn, productName, d);
       const dayReqShare = weekUnits > 0 ? totalRequired * (unitsByDay[d] / weekUnits) : 0;
-      if (isFuture) runningBal += fcastQty;
+      runningBal += productionToCome(actual, getUnitTemplateQty(bn, productName, d), d);
       runningBal -= dayReqShare;
       return `<div style="flex:1;text-align:center;padding:2px 0;">
         <div style="font-family:var(--mono);font-size:20px;font-weight:700;color:${isToday?'var(--accent)':'var(--text)'};line-height:1;">${fcastQty > 0 ? fcastQty : '<span style="color:var(--faint);">–</span>'}</div>
@@ -3239,7 +3239,6 @@ function calcBlockStock(branchNo, grade, { confirmedOnly = false } = {}) {
   // not yet-happened production, and stay out of the "current stock" figure.
   const todayStr = todayLocal();
   let produced = 0;
-  let todayForecast = 0; // part of produced that is today's forecast, not yet entered
   for (let d = new Date(baseDate + 'T00:00:00'); fmtDateLocal(d) <= todayStr; d.setDate(d.getDate() + 1)) {
     const dow = (d.getDay() + 6) % 7;
     if (dow > 4) continue;
@@ -3247,10 +3246,8 @@ function calcBlockStock(branchNo, grade, { confirmedOnly = false } = {}) {
     const actual = getActualProduction(bn, grade, dateStr);
     if (actual !== null) {
       produced += actual.qty;
-    } else if (!confirmedOnly) {
-      const tmpl = getTemplateQty(bn, grade, dateStr);
-      produced += tmpl;
-      if (dateStr === todayStr) todayForecast = tmpl;
+    } else if (!confirmedOnly && dateStr !== todayStr) {
+      produced += getTemplateQty(bn, grade, dateStr);
     }
   }
 
@@ -3365,7 +3362,7 @@ function calcBlockStock(branchNo, grade, { confirmedOnly = false } = {}) {
   }
 
   const current = baseQty + produced + adjustments - usedBlocks + transferMovement;
-  return { baseQty, baseDate, baseTimestamp, baseMs, produced, todayForecast, adjustments, usedBlocks, transferMovement, current };
+  return { baseQty, baseDate, baseTimestamp, baseMs, produced, adjustments, usedBlocks, transferMovement, current };
 }
 
 // ── Auto-forecast engine ──────────────────────────────────────────────────
@@ -3460,9 +3457,9 @@ function hasManualOverride(bn, grade, dateStr) {
 // never dips below min_level across the whole window.
 function calcAutoForecast(bn, grade, minLevel) {
   const stock = calcBlockStock(bn, grade);
-  // Leave out today's unentered forecast: it comes from the template this
-  // function writes, so counting it would feed the result back into itself.
-  const currentStock = stock ? stock.current - stock.todayForecast : 0;
+  // Today's unentered forecast is left out on purpose: it comes from the
+  // template this writes, so counting it would feed the result back into itself.
+  const currentStock = stock ? stock.current : 0;
   const todayStr = todayLocal();
 
   const windowDays = getWorkingDaysAfter(todayStr, 10); // next 10 working days, starting tomorrow
@@ -3610,6 +3607,15 @@ async function saveGradeOrder() {
 }
 
 
+// Production still to be added to stock on hand for a day: nothing for past
+// days; today's forecast until production is entered (then it is already in
+// stock on hand); the changed or template forecast for future days.
+function productionToCome(actual, templateQty, dateStr) {
+  const today = todayLocal();
+  if (dateStr < today || (dateStr === today && actual !== null)) return 0;
+  return actual !== null ? actual.qty : templateQty;
+}
+
 // Get template qty for a branch+grade+date (0=Mon JS getDay maps differently)
 function getTemplateQty(bn, grade, dateStr) {
   const d   = new Date(dateStr + 'T00:00:00');
@@ -3631,17 +3637,8 @@ function getActualProduction(bn, grade, dateStr) {
 // Get forecast production for a week (workdays only, today onwards for current week)
 // Actual production entries override the template for that specific day
 function getForecastForWeek(bn, grade, workDayDates) {
-  const today = todayLocal();
-  return workDayDates.reduce((sum, d) => {
-    // stock.current (the balance tiles' starting point) already includes today's
-    // production via calcBlockStock's own day-by-day walk (which runs through
-    // today inclusive) — so skip today here too, not just past days, or it gets
-    // double-counted once in currentStock and again in this week's forecast total.
-    if (d <= today) return sum;
-    const actual = getActualProduction(bn, grade, d);
-    const qty    = actual !== null ? actual.qty : getTemplateQty(bn, grade, d);
-    return sum + qty;
-  }, 0);
+  return workDayDates.reduce((sum, d) =>
+    sum + productionToCome(getActualProduction(bn, grade, d), getTemplateQty(bn, grade, d), d), 0);
 }
 
 // Save template row (upsert via Supabase)
@@ -3688,16 +3685,8 @@ function getUnitActualProduction(bn, productName, dateStr) {
 }
 
 function getUnitForecastForWeek(bn, productName, workDayDates) {
-  const today = todayLocal();
-  return workDayDates.reduce((sum, d) => {
-    // Today and earlier are already in currentStock (calcUnitStock counts
-    // today's forecast until an actual is entered).
-    if (d <= today) return sum;
-    // Future days: use actual override if set, else template
-    const actual = getUnitActualProduction(bn, productName, d);
-    const qty    = actual !== null ? actual.qty : getUnitTemplateQty(bn, productName, d);
-    return sum + qty;
-  }, 0);
+  return workDayDates.reduce((sum, d) =>
+    sum + productionToCome(getUnitActualProduction(bn, productName, d), getUnitTemplateQty(bn, productName, d), d), 0);
 }
 
 async function saveUnitTemplateRow(bn, productName, dow, qty) {
@@ -3732,7 +3721,6 @@ function calcUnitStock(branchNo, productName, { confirmedOnly = false } = {}) {
   // actual entry if present, else weekly template, through today inclusive.
   const todayStr = todayLocal();
   let produced = 0;
-  let todayForecast = 0; // part of produced that is today's forecast, not yet entered
   for (let d = new Date(baseDate + 'T00:00:00'); fmtDateLocal(d) <= todayStr; d.setDate(d.getDate() + 1)) {
     const dow = (d.getDay() + 6) % 7;
     if (dow > 4) continue;
@@ -3740,10 +3728,8 @@ function calcUnitStock(branchNo, productName, { confirmedOnly = false } = {}) {
     const actual = getUnitActualProduction(bn, productName, dateStr);
     if (actual !== null) {
       produced += actual.qty;
-    } else if (!confirmedOnly) {
-      const tmpl = getUnitTemplateQty(bn, productName, dateStr);
-      produced += tmpl;
-      if (dateStr === todayStr) todayForecast = tmpl;
+    } else if (!confirmedOnly && dateStr !== todayStr) {
+      produced += getUnitTemplateQty(bn, productName, dateStr);
     }
   }
 
@@ -3826,7 +3812,7 @@ function calcUnitStock(branchNo, productName, { confirmedOnly = false } = {}) {
   }
 
   const current = baseQty + produced + adjustments - usedUnits;
-  return { baseQty, baseDate, baseTimestamp, baseMs, produced, todayForecast, adjustments, usedBlocks: usedUnits,
+  return { baseQty, baseDate, baseTimestamp, baseMs, produced, adjustments, usedBlocks: usedUnits,
            salesUnits, creditUnits, transferNet, current };
 }
 
@@ -4023,7 +4009,7 @@ async function renderBlockStock(silent) {
           // sum to exactly the same number shown on the week tile above them.
           const dayReqShare = cubic > 0 ? required * (cubicByDay[d] / cubic) : 0;
           dailyTotals[d] = (dailyTotals[d] || 0) + qty;
-          return { d, qty, isOverride, isPast, isToday, isFuture, dayReqShare };
+          return { d, qty, isOverride, isPast, isToday, isFuture, dayReqShare, toCome: productionToCome(actual, tmpl, d) };
         });
         return { ...wk, required, forecast, days };
       });
@@ -4089,15 +4075,10 @@ async function renderBlockStock(silent) {
         // dayReqShare is each day's proportional slice of the week's already-rounded
         // required total (NOT an even split), so these 5 numbers sum exactly to
         // the same week-total balance shown on the collapsed tile above.
-        // dayFcast must use the SAME boundary as getForecastForWeek (today and
-        // earlier excluded, since currentStock already accounts for those) —
-        // NOT isPast, which only means "before this whole week" and would
-        // double-count today/earlier-this-week production otherwise.
-        const dailyBalances = wk.days.map(({d, qty, isPast, isToday, isFuture, dayReqShare}) => {
-          // currentStock already includes today's production via calcBlockStock,
-          // so only count future days here — same boundary as getForecastForWeek.
-          const dayFcast = isFuture ? qty : 0;
-          dayBal = dayBal + dayFcast - dayReqShare;
+        // toCome uses the same rule as getForecastForWeek, so the days add up to
+        // the week tile.
+        const dailyBalances = wk.days.map(({isPast, dayReqShare, toCome}) => {
+          dayBal = dayBal + toCome - dayReqShare;
           const col = dayBal >= 0 ? 'var(--green)' : 'var(--red)';
           return `<div style="width:46px;text-align:center;font-family:var(--mono);font-size:9px;font-weight:600;color:${col};opacity:${isPast?'0.35':'1'};">${Math.round(dayBal)>=0?'+':''}${Math.round(dayBal)}</div>`;
         }).join('');
@@ -4165,7 +4146,7 @@ async function renderBlockStock(silent) {
             <!-- Stock breakdown -->
             <div style="padding:7px 14px;font-size:11px;color:var(--muted);">
               ${stock ? `Base ${fmtShort(stock.baseDate)}: <span style="font-family:var(--mono);color:var(--text);">${stock.baseQty}</span>
-                &nbsp;+&nbsp;<span style="color:var(--green);">+${stock.produced}</span>${stock.todayForecast ? ` <span style="color:var(--faint);">(incl. ${stock.todayForecast} forecast today)</span>` : ''}
+                &nbsp;+&nbsp;<span style="color:var(--green);">+${stock.produced}</span>
                 &nbsp;-&nbsp;<span style="color:var(--red);">${stock.usedBlocks.toFixed(1)}</span>
                 &nbsp;adj&nbsp;<span style="color:var(--amber);">${stock.adjustments>=0?'+':''}${stock.adjustments}</span>
                 ${stock.transferMovement ? `&nbsp;xfr&nbsp;<span style="color:var(--accent);">${stock.transferMovement>=0?'+':''}${stock.transferMovement.toFixed(1)}</span>` : ''}
@@ -4440,7 +4421,7 @@ async function renderUnitProducts(silent) {
           const isOverride = isFuture && actual !== null;
           const dayReqShare = totalUnits > 0 ? required * (unitsByDay[d] / totalUnits) : 0;
           dailyTotals[d] = (dailyTotals[d] || 0) + qty;
-          return { d, qty, isOverride, isPast, isToday, isFuture, dayReqShare };
+          return { d, qty, isOverride, isPast, isToday, isFuture, dayReqShare, toCome: productionToCome(actual, tmpl, d) };
         });
         return { ...wk, required, forecast, days, reqLines };
       });
@@ -4495,9 +4476,8 @@ async function renderUnitProducts(silent) {
           </div>`;
         }).join('');
 
-        const dailyBalances = wk.days.map(({d, qty, isPast, isToday, isFuture, dayReqShare}) => {
-          const dayFcast = isFuture ? qty : 0; // today is already in currentStock
-          dayBal = dayBal + dayFcast - dayReqShare;
+        const dailyBalances = wk.days.map(({isPast, dayReqShare, toCome}) => {
+          dayBal = dayBal + toCome - dayReqShare;
           const col = dayBal >= 0 ? 'var(--green)' : 'var(--red)';
           return `<div style="width:46px;text-align:center;font-family:var(--mono);font-size:9px;font-weight:600;color:${col};opacity:${isPast?'0.35':'1'};">${Math.round(dayBal)>=0?'+':''}${Math.round(dayBal)}</div>`;
         }).join('');
@@ -4549,7 +4529,7 @@ async function renderUnitProducts(silent) {
             </div>
             <div style="padding:7px 14px;font-size:11px;color:var(--muted);">
               ${stock ? `Base ${fmtShort(stock.baseDate)}: <span style="font-family:var(--mono);color:var(--text);">${stock.baseQty}</span>
-                &nbsp;+&nbsp;<span style="color:var(--green);">+${stock.produced}</span>${stock.todayForecast ? ` <span style="color:var(--faint);">(incl. ${stock.todayForecast} forecast today)</span>` : ''}
+                &nbsp;+&nbsp;<span style="color:var(--green);">+${stock.produced}</span>
                 &nbsp;-&nbsp;<span style="color:var(--red);">${Math.round(stock.salesUnits ?? stock.usedBlocks)}</span>
                 ${stock.creditUnits ? `&nbsp;ret&nbsp;<span style="color:var(--green);">+${Math.round(stock.creditUnits)}</span>` : ''}
                 ${stock.transferNet ? `&nbsp;xfr&nbsp;<span style="color:var(--accent);">${stock.transferNet>=0?'+':''}${Math.round(stock.transferNet)}</span>` : ''}

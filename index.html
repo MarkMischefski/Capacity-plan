@@ -268,6 +268,10 @@
     white-space: nowrap;
   }
   .day-sub.has-req { color: var(--amber); }
+  /* Day of the stocktake that current stock is calculated from */
+  .day-col.counted { background: rgba(167,139,250,0.16); box-shadow: 0 0 0 3px rgba(167,139,250,0.16); border-radius: 6px; }
+  .day-col.counted .day-dow, .day-col.counted .day-date { color: #a78bfa; }
+  .day-count { width: 100%; padding: 2px 0; border-radius: 4px; background: #a78bfa; color: #14101f; font-size: 10px; font-weight: 700; text-align: center; line-height: 1.2; }
 
   .fc-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 14px; font-size: 11px; color: var(--muted); }
   .fc-legend span { display: inline-flex; align-items: center; gap: 5px; }
@@ -275,6 +279,7 @@
   .fc-legend i.actual   { background: rgba(34,197,94,0.25); border-color: var(--green); }
   .fc-legend i.override { background: rgba(59,130,246,0.25); border-color: var(--blue); }
   .fc-legend i.assumed  { border-style: dashed; }
+  .fc-legend i.counted  { background: #a78bfa; border-color: #a78bfa; }
   .fc-legend i.today    { outline: 2px solid var(--accent); outline-offset: 1px; }
 
   .charts-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
@@ -445,6 +450,9 @@
   }
   .today-row .grade-name { font-size: 12px; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; }
   .today-row .grade-sub  { font-size: 11px; color: var(--faint); margin-top: 1px; }
+  .variance { font-weight: 700; color: var(--muted); }
+  .variance.over  { color: var(--green); }
+  .variance.under { color: var(--red); }
   .today-row .today-input {
     flex: 1;
     min-width: 0;
@@ -654,12 +662,14 @@
       <div class="modal-title" id="modal-title">Enter opening stock</div>
       <div class="form-row">
         <div class="form-label">Date</div>
-        <input type="date" class="form-input" id="mf-date">
+        <input type="date" class="form-input" id="mf-date" onchange="previewModalVariance()">
       </div>
       <div class="form-row">
         <div class="form-label">Quantity (blocks)</div>
         <input type="number" class="form-input" id="mf-qty" min="0" placeholder="0" inputmode="numeric" enterkeyhint="done"
+          oninput="previewModalVariance()"
           onkeydown="if(event.key==='Enter'){event.preventDefault();saveModal();}">
+        <div id="mf-variance" style="font-size:12px;color:var(--muted);margin-top:6px;min-height:16px;"></div>
       </div>
       <div class="modal-actions">
         <button class="btn secondary" onclick="closeModal()">Cancel</button>
@@ -684,6 +694,7 @@ let settings = {
   excludedGrades: [],
   gradeNames: {},
   hiddenItems: [],       // this device only: "grade:<code>" / "unit:<name>" the user chose not to show
+  shownItems: [],        // this device only: unit products chosen before they have stock or orders
 };
 
 function loadLocalSettings() {
@@ -696,7 +707,8 @@ function loadLocalSettings() {
 function saveLocalSettings() {
   localStorage.setItem('mobile_block_stock_settings', JSON.stringify({
     supaUrl: settings.supaUrl, supaKey: settings.supaKey, branchNo: settings.branchNo,
-    hiddenItems: settings.hiddenItems || []
+    hiddenItems: settings.hiddenItems || [],
+    shownItems: settings.shownItems || []
   }));
 }
 
@@ -953,6 +965,15 @@ function usesBlocks(machine) {
   return machine.block_moulder !== false;
 }
 
+// Production still to be added to stock on hand for a day: nothing for past
+// days; today's forecast until production is entered (then it is already in
+// stock on hand); the changed or template forecast for future days.
+function productionToCome(actual, templateQty, dateStr) {
+  const today = todayLocal();
+  if (dateStr < today || (dateStr === today && actual !== null)) return 0;
+  return actual !== null ? actual.qty : templateQty;
+}
+
 function getTemplateQty(bn, grade, dateStr) {
   const d = new Date(dateStr + 'T00:00:00');
   const dow = (d.getDay() + 6) % 7;
@@ -970,23 +991,13 @@ function getActualProduction(bn, grade, dateStr) {
 }
 
 function getForecastForWeek(bn, grade, workDayDates) {
-  const today = todayLocal();
-  return workDayDates.reduce((sum, d) => {
-    if (d <= today) return sum;
-    const actual = getActualProduction(bn, grade, d);
-    const qty = actual !== null ? actual.qty : getTemplateQty(bn, grade, d);
-    return sum + qty;
-  }, 0);
+  return workDayDates.reduce((sum, d) =>
+    sum + productionToCome(getActualProduction(bn, grade, d), getTemplateQty(bn, grade, d), d), 0);
 }
 
 function getUnitForecastForWeek(bn, productName, workDayDates) {
-  const today = todayLocal();
-  return workDayDates.reduce((sum, d) => {
-    if (d <= today) return sum;
-    const actual = getUnitActualProduction(bn, productName, d);
-    const qty = actual !== null ? actual.qty : getUnitTemplateQty(bn, productName, d);
-    return sum + qty;
-  }, 0);
+  return workDayDates.reduce((sum, d) =>
+    sum + productionToCome(getUnitActualProduction(bn, productName, d), getUnitTemplateQty(bn, productName, d), d), 0);
 }
 
 // Same visibility rule as desktop: a grade is relevant if it has any outstanding
@@ -1029,6 +1040,11 @@ function gradeHasRequirement(bn, grade) {
 let _blockStockCache = {};
 let _unitStockCache  = {};
 
+// Latest stocktake first; a recount on the same day beats the earlier one
+function newestEntryFirst(a, b) {
+  return b.entry_date.localeCompare(a.entry_date) || (b.created_at || '').localeCompare(a.created_at || '');
+}
+
 function calcBlockStock(branchNo, grade) {
   const bn = Number(branchNo);
   const cacheKey = `${bn}:${grade}`;
@@ -1036,7 +1052,7 @@ function calcBlockStock(branchNo, grade) {
 
   const entries = blockStockEntries
     .filter(e => Number(e.branch_no) === bn && e.grade === grade)
-    .sort((a, b) => b.entry_date.localeCompare(a.entry_date));
+    .sort(newestEntryFirst);
   if (!entries.length) return null;
 
   const base = entries[0];
@@ -1046,7 +1062,6 @@ function calcBlockStock(branchNo, grade) {
 
   const todayStr = todayLocal();
   let produced = 0;
-  let todayForecast = 0; // part of produced that is today's forecast, not yet entered
   for (let d = new Date(baseDate + 'T00:00:00'); fmtDateLocal(d) <= todayStr; d.setDate(d.getDate() + 1)) {
     const dow = (d.getDay() + 6) % 7;
     if (dow > 4) continue;
@@ -1054,10 +1069,8 @@ function calcBlockStock(branchNo, grade) {
     const actual = getActualProduction(bn, grade, dateStr);
     if (actual !== null) {
       produced += actual.qty;
-    } else {
-      const tmpl = getTemplateQty(bn, grade, dateStr);
-      produced += tmpl;
-      if (dateStr === todayStr) todayForecast = tmpl;
+    } else if (dateStr !== todayStr) {
+      produced += getTemplateQty(bn, grade, dateStr);
     }
   }
 
@@ -1130,7 +1143,7 @@ function calcBlockStock(branchNo, grade) {
   }
 
   const current = baseQty + produced + adjustments - usedBlocks + transferMovement;
-  const result = { baseQty, baseDate, produced, todayForecast, adjustments, usedBlocks, transferMovement, current };
+  const result = { baseQty, baseDate, produced, adjustments, usedBlocks, transferMovement, current };
   _blockStockCache[cacheKey] = result;
   return result;
 }
@@ -1195,7 +1208,7 @@ function calcUnitStock(branchNo, productName) {
 
   const entries = unitStockEntries
     .filter(e => Number(e.branch_no) === bn && e.product_name === productName)
-    .sort((a, b) => b.entry_date.localeCompare(a.entry_date));
+    .sort(newestEntryFirst);
   if (!entries.length) return null;
 
   const base = entries[0];
@@ -1205,7 +1218,6 @@ function calcUnitStock(branchNo, productName) {
 
   const todayStr = todayLocal();
   let produced = 0;
-  let todayForecast = 0; // part of produced that is today's forecast, not yet entered
   for (let d = new Date(baseDate + 'T00:00:00'); fmtDateLocal(d) <= todayStr; d.setDate(d.getDate() + 1)) {
     const dow = (d.getDay() + 6) % 7;
     if (dow > 4) continue;
@@ -1213,10 +1225,8 @@ function calcUnitStock(branchNo, productName) {
     const actual = getUnitActualProduction(bn, productName, dateStr);
     if (actual !== null) {
       produced += actual.qty;
-    } else {
-      const tmpl = getUnitTemplateQty(bn, productName, dateStr);
-      produced += tmpl;
-      if (dateStr === todayStr) todayForecast = tmpl;
+    } else if (dateStr !== todayStr) {
+      produced += getUnitTemplateQty(bn, productName, dateStr);
     }
   }
 
@@ -1276,7 +1286,7 @@ function calcUnitStock(branchNo, productName) {
   }
 
   const current = baseQty + produced + adjustments - usedUnits;
-  const result = { baseQty, baseDate, produced, todayForecast, adjustments, usedBlocks: usedUnits, current };
+  const result = { baseQty, baseDate, produced, adjustments, usedBlocks: usedUnits, current };
   _unitStockCache[cacheKey] = result;
   return result;
 }
@@ -1291,8 +1301,27 @@ function calcUnitStock(branchNo, productName) {
 // in Settings. Stored as a hidden list so newly relevant products show by default.
 const itemId = i => `${i.type}:${i.key}`;
 function getVisibleItems(bn) {
-  const hidden = new Set(settings.hiddenItems || []);
-  return getRelevantItems(bn).filter(i => !hidden.has(itemId(i)));
+  return getPickerItems(bn).filter(isItemShown);
+}
+
+// Everything that can be chosen in Settings: the relevant items, plus unit
+// products with no stock or orders at this branch yet. Those start switched
+// off, so a newly added product can be turned on for its first stocktake
+// without appearing on every other branch's devices.
+function getPickerItems(bn) {
+  const relevant = getRelevantItems(bn).map(i => ({ ...i, relevant: true }));
+  const have = new Set(relevant.map(itemId));
+  const others = (settings.unitProducts || [])
+    .filter(p => p.name && p.codes && p.codes.length)
+    .map(p => ({ type: 'unit', key: p.name, label: p.name, relevant: false }))
+    .filter(i => !have.has(itemId(i)));
+  return [...relevant, ...others];
+}
+
+function isItemShown(i) {
+  const id = itemId(i);
+  if ((settings.hiddenItems || []).includes(id)) return false;
+  return i.relevant || (settings.shownItems || []).includes(id);
 }
 
 function getRelevantItems(bn) {
@@ -1473,34 +1502,36 @@ async function saveUnitProducts() {
 
 function renderItemPicker() {
   const el = document.getElementById('set-item-picker');
-  const items = getRelevantItems(settings.branchNo);
+  const items = getPickerItems(settings.branchNo);
   if (!items.length) {
     el.innerHTML = `<div style="font-size:12px;color:var(--faint);">No products loaded yet</div>`;
     return;
   }
-  const hidden = new Set(settings.hiddenItems || []);
   el.innerHTML = items.map((i, idx) => {
-    const on = !hidden.has(itemId(i));
+    const on = isItemShown(i);
     return `<div class="item-chip ${on ? 'on' : ''}" onclick="toggleItemShown(${idx})">
       <i class="ti ${on ? 'ti-square-check' : 'ti-square'}"></i>${esc(i.label)}</div>`;
   }).join('');
 }
 
 function toggleItemShown(idx) {
-  const item = getRelevantItems(settings.branchNo)[idx];
-  if (!item) return;
-  const id = itemId(item);
-  const hidden = new Set(settings.hiddenItems || []);
-  hidden.has(id) ? hidden.delete(id) : hidden.add(id);
-  applyHiddenItems([...hidden]);
+  const item = getPickerItems(settings.branchNo)[idx];
+  if (item) setItemsShown([item], !isItemShown(item));
 }
 
 function setAllItemsShown(show) {
-  applyHiddenItems(show ? [] : getRelevantItems(settings.branchNo).map(itemId));
+  setItemsShown(getPickerItems(settings.branchNo), show);
 }
 
-function applyHiddenItems(list) {
-  settings.hiddenItems = list;
+function setItemsShown(items, show) {
+  const hidden = new Set(settings.hiddenItems || []);
+  const shown  = new Set(settings.shownItems || []);
+  items.map(itemId).forEach(id => {
+    (show ? hidden : shown).delete(id);
+    (show ? shown : hidden).add(id);
+  });
+  settings.hiddenItems = [...hidden];
+  settings.shownItems  = [...shown];
   saveLocalSettings();
   renderItemPicker();
   renderGradeTabs();   // refresh the Forecast tabs so it's right when the user goes back
@@ -1607,15 +1638,14 @@ function calcStockProjection(bn, isUnit, key, currentStock, windowDays) {
   if (!targets.length) return [];
   const req = calcDailyRequirement(bn, isUnit, key, targets);
 
-  // Today's production (entered, or forecast until it is) is already in
-  // current stock, so only future days add production.
+  // Starts at stock on hand. Today adds its forecast only until production is
+  // entered, because entered production is already in stock on hand.
   const points = [{ date: null, label: 'Now', value: Math.round(currentStock) }];
   let running = currentStock;
   targets.forEach(d => {
-    if (d > today) {
-      const actual = isUnit ? getUnitActualProduction(bn, key, d) : getActualProduction(bn, key, d);
-      running += actual !== null ? actual.qty : (isUnit ? getUnitTemplateQty(bn, key, d) : getTemplateQty(bn, key, d));
-    }
+    const actual = isUnit ? getUnitActualProduction(bn, key, d) : getActualProduction(bn, key, d);
+    const tmpl = isUnit ? getUnitTemplateQty(bn, key, d) : getTemplateQty(bn, key, d);
+    running += productionToCome(actual, tmpl, d);
     running -= req[d];
     const label = d === today ? 'Today' : DOW_LABELS[(new Date(d+'T00:00:00').getDay()+6)%7];
     points.push({ date: d, label, value: Math.round(running) });
@@ -1703,6 +1733,9 @@ function renderContent() {
 
   const today = todayLocal();
   const dailyReq = calcDailyRequirement(bn, isUnit, key, projectionDays(forwardDays));
+  // Today's forecast: in the projection but not in stock on hand
+  const todayToCome = !forwardDays.includes(today) ? 0
+    : isUnit ? getUnitForecastForWeek(bn, key, [today]) : getForecastForWeek(bn, key, [today]);
 
   const slMap = _slMap;
   const mMap  = _mMap;
@@ -1769,6 +1802,7 @@ function renderContent() {
       const tmpl = isUnit ? getUnitTemplateQty(bn, key, d) : getTemplateQty(bn, key, d);
       const isToday = d === today;
       const isFuture = d > today;
+      const isCountDay = !!stock && stock.baseDate === d;
       const qty = actual !== null ? actual.qty : tmpl;
       if (!isFuture && actual !== null) made += actual.qty;
       // actual = production entered; override = future forecast changed;
@@ -1787,12 +1821,13 @@ function renderContent() {
         sub = `<div class="day-sub"></div>`;
       }
       return `
-        <div class="day-col">
+        <div class="day-col ${isCountDay ? 'counted' : ''}">
           <div class="day-dow ${isToday?'today':''}">${dow} <span class="day-date">${dt.getDate()}</span></div>
           <input type="number" min="0" inputmode="numeric" class="day-input ${cls}" value="${qty}"
             onfocus="this.select()"
             onchange="${isUnit ? `saveUnitDayForecast('${key}','${d}',this.value,${isFuture})` : `saveDayForecast('${key}','${d}',this.value,${isFuture})`}">
           ${sub}
+          ${isCountDay ? `<div class="day-count">Count<br>${stock.baseQty}</div>` : ''}
         </div>`;
     }).join('');
 
@@ -1807,6 +1842,11 @@ function renderContent() {
       </div>`;
   }).join('');
 
+  let countDay = '';
+  if (stock) {
+    const dt = new Date(stock.baseDate + 'T00:00:00');
+    countDay = `${DOW_LABELS[(dt.getDay()+6)%7]} ${fmtShort(dt)}`;
+  }
   const stockCol = currentStock <= 0 ? 'var(--red)' : 'var(--text)';
   const projection = calcStockProjection(bn, isUnit, key, currentStock, forwardDays);
 
@@ -1818,7 +1858,8 @@ function renderContent() {
             <div>
               <div class="stock-label">Current stock — ${displayName}</div>
               <div class="stock-val" style="color:${stockCol}">${Math.round(currentStock)}</div>
-              ${stock && stock.todayForecast > 0 ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">incl. ${stock.todayForecast} forecast today</div>` : ''}
+              ${stock ? `<div style="font-size:11px;color:#a78bfa;margin-top:2px;">Stocktake: ${stock.baseQty} on ${countDay}</div>` : ''}
+              ${todayToCome > 0 ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">+${todayToCome} forecast today</div>` : ''}
             </div>
           </div>
           <div class="qty-actions">
@@ -1834,6 +1875,7 @@ function renderContent() {
             <span><i class="override"></i>Forecast changed</span>
             <span><i></i>Template forecast</span>
             <span><i class="assumed"></i>Not entered (template assumed)</span>
+            <span><i class="counted"></i>Stocktake (stock is calculated from here)</span>
             <span><i class="today"></i>Today</span>
           </div>
         </div>
@@ -1879,6 +1921,48 @@ function openItemForecast(type, key) {
 // STOCKTAKE PAGE — today only, one input per grade, blank by default since
 // a stocktake is a fresh physical count, not an edit of an existing value
 // ══════════════════════════════════════════════
+const signed = n => `${n > 0 ? '+' : ''}${n}`;
+
+function varianceHtml(variance) {
+  if (variance === 0) return '<span class="variance ok">No variance</span>';
+  return `<span class="variance ${variance > 0 ? 'over' : 'under'}">Variance ${signed(variance)}</span>`;
+}
+
+// Today's count for a product with the variance recorded when it was saved, or
+// null. The variance is null if there was no stock figure to compare with.
+function todaysCount(bn, isUnit, key) {
+  const entry = (isUnit ? unitStockEntries : blockStockEntries)
+    .filter(e => Number(e.branch_no) === bn && (isUnit ? e.product_name : e.grade) === key)
+    .sort(newestEntryFirst)[0];
+  if (!entry || entry.entry_date !== todayLocal()) return null;
+  const m = /variance ([+-]?\d+) vs system: was (-?\d+)/.exec(entry.notes || '');
+  return { qty: entry.qty, variance: m ? parseInt(m[1]) : null, was: m ? parseInt(m[2]) : null };
+}
+
+// Live variance while a count is being typed
+function previewVariance(input) {
+  const el = input.closest('.today-row').querySelector('.variance-line');
+  const system = parseInt(input.dataset.system);
+  const qty = parseInt(input.value);
+  el.innerHTML = isNaN(system) || isNaN(qty) ? el.dataset.saved : varianceHtml(qty - system);
+}
+
+function previewModalVariance() {
+  const el = document.getElementById('mf-variance');
+  const qty = parseInt(document.getElementById('mf-qty').value);
+  const dt = document.getElementById('mf-date').value;
+  let html = '';
+  if (modalMode === 'opening' && activeItem && !isNaN(qty) && dt && dt <= todayLocal()) {
+    const bn = settings.branchNo;
+    const stock = activeItem.type === 'unit' ? calcUnitStock(bn, activeItem.key) : calcBlockStock(bn, activeItem.key);
+    if (stock) {
+      const system = Math.round(stock.current);
+      html = `System: ${system} · ${varianceHtml(qty - system)}`;
+    }
+  }
+  el.innerHTML = html;
+}
+
 function renderStocktakePage() {
   const el = document.getElementById('stocktake-content');
   const bn = settings.branchNo;
@@ -1893,14 +1977,19 @@ function renderStocktakePage() {
   const rows = items.map(item => {
     const isUnit = item.type === 'unit';
     const stock = isUnit ? calcUnitStock(bn, item.key) : calcBlockStock(bn, item.key);
-    const systemQty = stock ? Math.round(stock.current - stock.todayForecast) : null; // excludes today's forecast
+    const systemQty = stock ? Math.round(stock.current) : null;
+    const counted = todaysCount(bn, isUnit, item.key);
+    const saved = !counted ? ''
+      : `Counted ${counted.qty} today` + (counted.variance === null ? '' : ` (was ${counted.was}) · ${varianceHtml(counted.variance)}`);
     return `
       <div class="today-row">
         <div style="flex:1;">
           <div class="grade-name">${item.label}</div>
           <div class="grade-sub">${systemQty != null ? `System: ${systemQty}` : 'No stock tracked yet'}</div>
+          <div class="grade-sub variance-line" data-saved="${esc(saved)}">${saved}</div>
         </div>
         <input type="number" min="0" inputmode="numeric" enterkeyhint="done" class="today-input" style="flex:0 0 80px;" placeholder="Count"
+          data-system="${systemQty != null ? systemQty : ''}" oninput="previewVariance(this)"
           onfocus="this.select()"
           onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"
           onchange="saveStocktakeFromPage('${item.type}','${item.key}', this.value, this)">
@@ -1912,6 +2001,7 @@ function renderStocktakePage() {
     ${rows}
     <div style="font-size:11px;color:var(--faint);margin-top:10px;text-align:center;">
       Enter a physical count to set today's stock. This replaces all earlier entries for that grade/product.
+      Counts are assumed to be taken in the morning. If you count later, set today's production to only what is made after the count.
     </div>`;
 }
 
@@ -1985,6 +2075,7 @@ function openModal(mode) {
   document.getElementById('modal-title').textContent = mode === 'opening' ? 'Enter stocktake count' : 'Add production';
   document.getElementById('mf-date').value = todayLocal();
   document.getElementById('mf-qty').value = '';
+  document.getElementById('mf-variance').innerHTML = '';
   document.getElementById('modal-overlay').classList.add('show');
   // Auto-focus the quantity field — date is already pre-filled to today, so
   // this is almost always the only field someone needs to type into. Small
@@ -2004,10 +2095,8 @@ async function saveStocktakeEntry(bn, grade, dt, qty) {
   if (dt <= todayLocal()) {
     const priorStock = calcBlockStock(bn, grade);
     if (priorStock) {
-      // Compare the count with what should be there, not today's forecast
-      const system = Math.round(priorStock.current - priorStock.todayForecast);
-      const variance = qty - system;
-      if (variance !== 0) varianceNote = ` (variance ${variance > 0 ? '+' : ''}${variance} vs system: was ${system})`;
+      const system = Math.round(priorStock.current);
+      varianceNote = ` (variance ${signed(qty - system)} vs system: was ${system})`;
     }
   }
   const ok = await sbInsert('block_stock_entries', { branch_no: bn, grade, entry_date: dt, entry_timestamp: new Date().toISOString(), qty, notes: 'Opening count' + varianceNote });
@@ -2030,10 +2119,8 @@ async function saveUnitStocktakeEntry(bn, productName, dt, qty) {
   if (dt <= todayLocal()) {
     const priorStock = calcUnitStock(bn, productName);
     if (priorStock) {
-      // Compare the count with what should be there, not today's forecast
-      const system = Math.round(priorStock.current - priorStock.todayForecast);
-      const variance = qty - system;
-      if (variance !== 0) varianceNote = ` (variance ${variance > 0 ? '+' : ''}${variance} vs system: was ${system})`;
+      const system = Math.round(priorStock.current);
+      varianceNote = ` (variance ${signed(qty - system)} vs system: was ${system})`;
     }
   }
   const ok = await sbInsert('unit_stock_entries', { branch_no: bn, product_name: productName, entry_date: dt, entry_timestamp: new Date().toISOString(), qty, notes: 'Opening count' + varianceNote });
